@@ -12,7 +12,7 @@ from workpeg.ui import (
 from app_shell import AppShell
 from components import EmptyState, ErrorState, LoadingState
 from pages.home import HomePage
-from pages.create import CreatePage
+from pages.editor import EditorPage
 from pages.profile import ProfilePage
 from pages.view import ViewPage
 from pages.not_found import NotFoundPage
@@ -74,7 +74,8 @@ class Main(Router):
         Route("/", Landing),
         Shell(AppShell, "/b/[business_id]", [
             Route("/", HomePage),
-            Route("/create", CreatePage),
+            Route("/create", EditorPage),
+            Route("/itineraries/[itinerary_id]/edit", EditorPage),
             Route("/profile", ProfilePage),
             Route("/view/[itinerary_id]", ViewPage),
         ]),
