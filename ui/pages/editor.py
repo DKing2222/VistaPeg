@@ -35,8 +35,10 @@ class EditorPage(App):
     title = State("")
     description = State("")
     cover = State("")
-    # Each stop: {"key", "title", "description", "media"}. "key" is only for
-    # this page, so a stop keeps its identity while the list is reordered.
+    # Each stop: {"key", "title", "description", "media", "kind"}. "key" is
+    # only for this page, so a stop keeps its identity while the list is
+    # reordered; "kind" ("image", "video", "link" or "none") picks the
+    # preview and is worked out whenever the link changes, never in build().
     stops = State([])
     next_key = State(1)
 
@@ -84,9 +86,10 @@ class EditorPage(App):
         stops = []
         key = 1
         for s in saved:
+            media = s.get("media", "")
             stops.append({"key": key, "title": s.get("title", ""),
                           "description": s.get("description", ""),
-                          "media": s.get("media", "")})
+                          "media": media, "kind": self.kind_of(media)})
             key += 1
         self.stops = stops
         self.next_key = key
@@ -141,7 +144,7 @@ class EditorPage(App):
     def add_stop(self):
         stops = [s for s in self.stops]
         stops.append({"key": self.next_key, "title": "", "description": "",
-                      "media": ""})
+                      "media": "", "kind": "none"})
         self.stops = stops
         self.next_key += 1
 
@@ -154,8 +157,10 @@ class EditorPage(App):
             if s["key"] == key:
                 item = {"key": s["key"], "title": s["title"],
                         "description": s["description"],
-                        "media": s["media"]}
+                        "media": s["media"], "kind": s["kind"]}
                 item[field] = value
+                if field == "media":
+                    item["kind"] = self.kind_of(value.strip())
                 stops.append(item)
             else:
                 stops.append(s)
@@ -170,6 +175,20 @@ class EditorPage(App):
         stops[index] = stops[other]
         stops[other] = moved
         self.stops = stops
+
+    def kind_of(self, media):
+        """How a stop's link is shown; the same rule as pages/view.py."""
+        low = media.lower()
+        if media == "" or low[:8] != "https://":
+            return "none"
+        elif ".mp4" in low or ".webm" in low or ".mov" in low:
+            return "video"
+        elif ("youtube.com" in low or "youtu.be" in low
+              or "vimeo.com" in low or "tiktok.com" in low
+              or "instagram.com" in low or "facebook.com" in low):
+            return "link"
+        else:
+            return "image"
 
     # --- Checks and saving ----------------------------------------------
 
@@ -227,6 +246,9 @@ class EditorPage(App):
                     self.table, {"data": data, "position": position})
                 self.row = made
                 self.itinerary_id = made["id"]
+                # From now on this page edits the itinerary it just made.
+                store.page_title = "Edit itinerary"
+                set_title("Edit itinerary")
             self.link = location.origin + biz_url(
                 f"/view/{self.itinerary_id}")
             self.saved = True
@@ -418,13 +440,15 @@ class EditorPage(App):
                                 type="url",
                                 placeholder="https://example.com/photo.jpg"),
                       label="Photo or short video (link)",
-                      hint="An image link, or a video file ending in .mp4."),
+                      hint="An image link, a video file (.mp4) or a YouTube, "
+                           "Vimeo, TikTok or Instagram link."),
                 Image(self.stops[i]["media"], alt=f"Stop {i + 1} photo",
                       height=140, radius=8,
-                      visible=self.stops[i]["media"][:8] == "https://"
-                      and not (".mp4" in self.stops[i]["media"].lower())),
-                Tag("Video", tone="info", dot=True,
-                    visible=".mp4" in self.stops[i]["media"].lower()),
+                      visible=self.stops[i]["kind"] == "image"),
+                Tag("Video: plays on the page", tone="info", dot=True,
+                    visible=self.stops[i]["kind"] == "video"),
+                Tag("Video link: opens on its own site", tone="info",
+                    dot=True, visible=self.stops[i]["kind"] == "link"),
                 gap=16,
             ),
             variant="card", padding=24,

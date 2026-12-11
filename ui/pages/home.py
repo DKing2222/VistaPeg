@@ -265,7 +265,13 @@ class HomePage(App):
                 align="center",
             )
         else:
-            return Text(f"{len(self.cards)} itineraries", variant="caption")
+            return Text(self.count_label(), variant="caption")
+
+    def count_label(self):
+        if len(self.cards) == 1:
+            return "1 itinerary"
+        else:
+            return f"{len(self.cards)} itineraries"
 
     def delete_button(self):
         if self.busy:

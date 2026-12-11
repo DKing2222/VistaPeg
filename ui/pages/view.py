@@ -124,6 +124,9 @@ class ViewPage(App):
     def back(self):
         navigate(biz_url("/"))
 
+    def open_profile(self):
+        navigate(biz_url("/profile"))
+
     # --- Drawing --------------------------------------------------------
 
     def build(self):
@@ -179,6 +182,11 @@ class ViewPage(App):
                     gap=4,
                 ),
             ),
+            # The big button sits at the end of the tour; this one keeps the
+            # contact in sight before the traveller scrolls.
+            Button("Contact", variant="outline-gray", icon="message",
+                   on_click=self.open_contact,
+                   visible=self.phone_href != "" or self.email_href != ""),
             align="center", gap=16,
             visible=self.guide_name != "",
         )
@@ -218,8 +226,13 @@ class ViewPage(App):
 
     def contact_card(self):
         if self.phone_href == "" and self.email_href == "":
-            return Text("The guide has not added contact details yet.",
-                        variant="muted")
+            return EmptyState(
+                "address-book", "No contact details yet",
+                "Add a phone number or an email in My profile, and a "
+                "\"Contact the guide\" button appears here.",
+                Button("Add contact details", variant="outline-gray",
+                       icon="user-circle", on_click=self.open_profile),
+            )
         else:
             return Container(
                 Column(
