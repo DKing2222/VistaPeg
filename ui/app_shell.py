@@ -8,16 +8,19 @@ from workpeg.ui.scaffold import Scaffold, NavItem, NavSection, NavFixed
 class AppShell(Shell):
 
     async def on_mount(self):
-        # Follow the device's light or dark setting, live.
-        set_color_scheme("system")
+        # VistaPeg is dark by design, whatever the device prefers.
+        set_color_scheme("dark")
 
     def build(self):
         return Scaffold(
             NavSection(
-                "Sales",
-                NavItem("Customers", biz_url("/customers"), icon="users"),
+                "Itineraries",
+                NavItem("My itineraries", biz_url("/"), icon="route"),
+                NavItem("New itinerary", biz_url("/create"), icon="plus"),
             ),
-            fixed=NavFixed(NavItem("Home", biz_url("/"), icon="home")),
+            fixed=NavFixed(
+                NavItem("My profile", biz_url("/profile"), icon="user-circle"),
+            ),
             top_nav=Text(store.page_title, weight="semibold"),
             main=Outlet(),
         )

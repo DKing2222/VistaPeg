@@ -1,6 +1,7 @@
 {
-  "namespace": "vistapeg-official",
+  "namespace": "vista",
   "sdk": "0.176.0",
+  "summary": "Builds visual tour itineraries, with stops and the guide's contact details, shared through a single link.",
   "function": {
     "entrypoint": "app.main:main"
   },

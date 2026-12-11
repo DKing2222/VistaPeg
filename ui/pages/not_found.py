@@ -8,7 +8,7 @@ class NotFoundPage(App):
                 Text("Page not found", variant="heading"),
                 Text(f"Nothing lives at {location.pathname}.",
                      variant="muted"),
-                Link("Go home", href="/", icon="arrow-left"),
+                Link("Back to home", href="/", icon="arrow-left"),
                 gap=16, align="start",
             ),
             all=24,

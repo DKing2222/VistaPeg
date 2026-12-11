@@ -1,25 +1,25 @@
-"""The peg's Router: every route, the app-wide Store and the brand.
+"""VistaPeg's Router: every route, the app-wide Store and the brand.
 
-The bare "/" sends the person into a business; every real page sits under
+The bare "/" sends the guide into a business; every real page sits under
 the /b/[business_id] shell, so it renders inside the Scaffold. Read AGENTS.md
-(beside this file, or one folder up in a peg with a function) before changing
-anything.
+(one folder up) before changing anything.
 """
 from workpeg.ui import (
-    App, Router, Route, Shell, State, Store, Padding, Button, Authenticated,
-    cookie, navigate, reload, workpeg,
+    App, Router, Route, Shell, State, Store, Theme, Padding, Button,
+    Authenticated, cookie, navigate, reload, workpeg,
 )
 
 from app_shell import AppShell
 from components import EmptyState, ErrorState, LoadingState
 from pages.home import HomePage
-from pages.customers import CustomersPage
-from pages.customer import CustomerPage
+from pages.create import CreatePage
+from pages.profile import ProfilePage
+from pages.view import ViewPage
 from pages.not_found import NotFoundPage
 
 
 class Landing(App):
-    """The bare "/": open the person's last business, or their first."""
+    """The bare "/": open the guide's last business, or their first."""
 
     no_business = State(False)
     error = State("")
@@ -65,14 +65,18 @@ class Landing(App):
 
 
 class Main(Router):
+    # One accent for every action button; the dark surfaces come from the
+    # Pegment tokens (the shell forces the dark scheme).
+    theme = Theme(primary="#f5a524", primary_fg="#1a1205", radius="12px")
     # page_title is written by each page and shown in the Scaffold's top bar.
     store = Store(business="", page_title="")
     routes = [
         Route("/", Landing),
         Shell(AppShell, "/b/[business_id]", [
             Route("/", HomePage),
-            Route("/customers", CustomersPage),
-            Route("/customers/[customer_id]", CustomerPage),
+            Route("/create", CreatePage),
+            Route("/profile", ProfilePage),
+            Route("/view/[itinerary_id]", ViewPage),
         ]),
     ]
     not_found = NotFoundPage

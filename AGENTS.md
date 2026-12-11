@@ -736,7 +736,7 @@ Rules:
   When a read comes back full, say so ("Showing the first 100") and offer
   "Show more", which reads a larger window, as `CustomersPage.footer()` does.
 - **Three namespaces, do not mix them.** The *peg* namespace
-  (`vistapeg-official`, in `workpeg.json`) is the peg's identity and scopes
+  (`vista`, in `workpeg.json`) is the peg's identity and scopes
   everything it does. A *table* namespace is a free label you choose to find
   your tables (`get_tables("customers")`). A *row* namespace labels rows.
 - **Use `workpeg.*` for Workpeg and `http.*` for everything else.** `http.*`

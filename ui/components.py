@@ -5,8 +5,7 @@ copies a style dict. Each one is built from the SDK's own widgets, variants
 and tokens: change the look by changing a variant, not by adding style=.
 """
 from workpeg.ui import (
-    Component, Center, Column, Container, Expanded, Icon, Row, Spinner, Tag,
-    Text,
+    Component, Center, Column, Container, Expanded, Icon, Row, Spinner, Text,
 )
 
 
@@ -22,7 +21,7 @@ class PageHeader(Component):
         return Row(
             Expanded(
                 Column(
-                    Text(self.title, variant="heading"),
+                    Text(self.title, variant="title", heading=1),
                     Text(self.subtitle, variant="muted"),
                     gap=4,
                 ),
@@ -88,21 +87,3 @@ class ErrorState(Component):
             ),
             variant="card", padding=40,
         )
-
-
-class StatusTag(Component):
-    """A customer's status as a labelled, toned Tag.
-
-    Tag(tone=) takes a literal, so each status is its own branch.
-    """
-
-    def __init__(self, status):
-        self.status = status
-
-    def build(self):
-        if self.status == "active":
-            return Tag("Active", tone="success", dot=True)
-        elif self.status == "churned":
-            return Tag("Churned", tone="neutral", dot=True)
-        else:
-            return Tag("Lead", tone="info", dot=True)
