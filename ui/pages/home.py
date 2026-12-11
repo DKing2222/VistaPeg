@@ -1,43 +1,38 @@
+"""My itineraries: the guide's dashboard. Milestone 3 fills it with one card
+per itinerary; for now it points the guide to the profile and to creation."""
 from workpeg.ui import (
-    App, Padding, Column, Row, Container, Expanded, Text, Button, Icon,
-    biz_url, navigate, set_title, store,
+    App, Padding, Column, Button, biz_url, navigate, set_title, store,
 )
+
+from components import EmptyState, PageHeader
 
 
 class HomePage(App):
     def on_mount(self):
-        store.page_title = "Home"
-        set_title("Home")
+        store.page_title = "My itineraries"
+        set_title("My itineraries")
 
-    def open_customers(self):
-        navigate(biz_url("/customers"))
+    def open_create(self):
+        navigate(biz_url("/create"))
+
+    def open_profile(self):
+        navigate(biz_url("/profile"))
 
     def build(self):
         return Padding(
             Column(
-                Column(
-                    Text(f"Welcome to {store.business}", variant="heading"),
-                    Text("Keep track of the people you sell to.",
-                         variant="muted"),
-                    gap=4,
+                PageHeader(
+                    "My itineraries",
+                    "Your tours, ready to share with a single link.",
+                    Button("My profile", variant="outline-gray",
+                           icon="user-circle", on_click=self.open_profile),
                 ),
-                Container(
-                    Row(
-                        Icon("users", size=24),
-                        Expanded(
-                            Column(
-                                Text("Customers", weight="semibold"),
-                                Text("Leads, active accounts and churn.",
-                                     variant="caption"),
-                                gap=4,
-                            ),
-                        ),
-                        Button("Open", variant="outline-gray",
-                               icon="arrow-right", icon_position="right",
-                               on_click=self.open_customers),
-                        align="center", gap=16,
-                    ),
-                    variant="card", padding=24,
+                EmptyState(
+                    "route", "No itineraries yet",
+                    "Create your first tour: stops, photos and a contact "
+                    "button.",
+                    Button("New itinerary", icon="plus",
+                           on_click=self.open_create),
                 ),
                 gap=24,
             ),
