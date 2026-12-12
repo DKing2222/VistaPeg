@@ -74,6 +74,10 @@ class CalendarPage(App):
     day_blocks = State([])
     day_off_hours = State(False)  # the picked weekday is not a working day
 
+    # Which tab is open: 0 Calendar, 1 Bookings. Held here so the open tab
+    # survives the re-render any click inside it causes.
+    tab = State(0)
+
     # The Bookings tab.
     status_filter = State("pending")
     shown = State([])
@@ -442,6 +446,9 @@ class CalendarPage(App):
 
     # --- Bookings -------------------------------------------------------
 
+    def set_tab(self, value):
+        self.tab = value
+
     def set_filter(self, value):
         self.status_filter = value or "pending"
         self.filter_bookings()
@@ -590,6 +597,7 @@ class CalendarPage(App):
                 Tabs(
                     Tab("Calendar", self.calendar_tab(), icon="calendar"),
                     Tab("Bookings", self.bookings_tab(), icon="list-check"),
+                    value=self.tab, on_change=self.set_tab,
                 ),
                 Modal(self.detail_body(), open=self.showing,
                       on_close=self.close_detail, title="Booking"),
