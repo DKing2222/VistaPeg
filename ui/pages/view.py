@@ -63,6 +63,8 @@ class ViewPage(App):
     map_points = State([])
     map_markers = State([])
     map_height = State(0)
+    duration = State("")
+    price = State("")          # ready to show: "25 USD", "Free" or ""
 
     async def on_mount(self):
         store.page_title = "Itinerary"
@@ -89,6 +91,9 @@ class ViewPage(App):
         self.title = row["data"]["title"]
         self.description = row["data"].get("description", "")
         self.cover = row["data"].get("cover_url", "")
+        self.duration = row["data"].get("duration", "")
+        self.price = self.price_label(row["data"].get("price", None),
+                                      row["data"].get("currency", ""))
         set_title(self.title)
         store.page_title = self.title
         raw = row["data"].get("stops", "")
@@ -123,6 +128,19 @@ class ViewPage(App):
         self.map_markers = markers
         self.map_height = (MAP_TOP * 2 + (len(points) - 1) * MAP_STEP
                            if len(points) > 0 else 0)
+
+    def price_label(self, price, currency):
+        """25 -> "25 USD", 12.5 -> "12.50 USD", 0 -> "Free", none -> ""."""
+        if price is None or price == "":
+            return ""
+        amount = float(price)
+        if amount == 0:
+            return "Free"
+        whole = amount == int(amount)
+        text = f"{int(amount)}" if whole else f"{round(amount * 100) / 100}"
+        if not whole and len(text) - text.index(".") == 2:
+            text = text + "0"
+        return f"{text} {currency}" if currency else text
 
     def kind_of(self, media):
         low = media.lower()
@@ -209,6 +227,13 @@ class ViewPage(App):
                     Text(self.title, variant="title", heading=1),
                     Text(self.description, variant="muted",
                          visible=self.description != ""),
+                    Wrap(
+                        Tag(self.duration, tone="neutral", icon="clock",
+                            visible=self.duration != ""),
+                        Tag(self.price, tone="success", icon="cash",
+                            visible=self.price != ""),
+                        spacing=8, run_spacing=8,
+                    ),
                     gap=8,
                 ),
                 self.guide_row(),
