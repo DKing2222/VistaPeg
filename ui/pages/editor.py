@@ -8,8 +8,8 @@ of every itinerary to show one.
 """
 from workpeg.ui import (
     App, State, Padding, Column, Row, Container, ConstrainedBox, Expanded,
-    Spacer, Wrap, Text, Button, Image, Input, TextInput, TextArea, Tag, Code,
-    biz_url, copy, json, location, navigate, route, set_title, store, toast,
+    Spacer, Wrap, Text, Icon, Button, Image, Input, TextInput, TextArea, Tag,
+    Code, Draggable, DropTarget, Tooltip, biz_url, copy, json, location, navigate, route, set_title, store, toast,
     workpeg,
 )
 
@@ -174,6 +174,35 @@ class EditorPage(App):
         moved = stops[index]
         stops[index] = stops[other]
         stops[other] = moved
+        self.stops = stops
+
+    def drop_stop(self, payload, target_key):
+        """A stop dragged by its handle was dropped on another stop's card.
+
+        The payload is the dragged stop's key, as text. The dragged stop
+        takes the target's place, and the stops between shift by one, so
+        dropping on a later stop moves it down and on an earlier one up.
+        """
+        if payload == "":
+            return
+        moved_key = int(payload)
+        if moved_key == target_key:
+            return
+        moved = next((s for s in self.stops if s["key"] == moved_key), None)
+        if moved is None:
+            return
+        target_index = next((i for i in range(len(self.stops))
+                             if self.stops[i]["key"] == target_key), -1)
+        if target_index < 0:
+            return
+        rest = [s for s in self.stops if s["key"] != moved_key]
+        stops = []
+        for i in range(len(rest)):
+            if i == target_index:
+                stops.append(moved)
+            stops.append(rest[i])
+        if target_index >= len(rest):
+            stops.append(moved)
         self.stops = stops
 
     def kind_of(self, media):
@@ -407,51 +436,63 @@ class EditorPage(App):
                          label="Title")
 
     def stop_card(self, i):
-        return Container(
-            Column(
-                Row(
-                    Expanded(Text(f"Stop {i + 1}", variant="label")),
-                    Button("", icon="arrow-up", variant="ghost-gray",
-                           size="sm", aria_label="Move stop up",
-                           on_click=lambda: self.move_stop(i, -1)),
-                    Button("", icon="arrow-down", variant="ghost-gray",
-                           size="sm", aria_label="Move stop down",
-                           on_click=lambda: self.move_stop(i, 1)),
-                    Button("", icon="trash", variant="ghost-gray", size="sm",
-                           error=True, aria_label="Remove stop",
-                           on_click=lambda: self.remove_stop(
-                               self.stops[i]["key"])),
-                    align="center", gap=4,
+        # The whole card takes a drop; only the grip starts a drag, so text
+        # in the fields can still be selected. The arrows stay for phones,
+        # where dragging is not always offered, and for the keyboard.
+        return DropTarget(
+            Container(
+                Column(
+                    Row(
+                        Draggable(
+                            Tooltip(Icon("grip-vertical", size=20,
+                                         style={"cursor": "grab"}),
+                                    text="Drag to reorder"),
+                            data=f"{self.stops[i]['key']}",
+                        ),
+                        Expanded(Text(f"Stop {i + 1}", variant="label")),
+                        Button("", icon="arrow-up", variant="ghost-gray",
+                               size="sm", aria_label="Move stop up",
+                               on_click=lambda: self.move_stop(i, -1)),
+                        Button("", icon="arrow-down", variant="ghost-gray",
+                               size="sm", aria_label="Move stop down",
+                               on_click=lambda: self.move_stop(i, 1)),
+                        Button("", icon="trash", variant="ghost-gray", size="sm",
+                               error=True, aria_label="Remove stop",
+                               on_click=lambda: self.remove_stop(
+                                   self.stops[i]["key"])),
+                        align="center", gap=4,
+                    ),
+                    Input(TextInput(value=self.stops[i]["title"],
+                                    on_change=lambda v: self.set_stop(
+                                        self.stops[i]["key"], "title", v),
+                                    placeholder="e.g. The old harbour"),
+                          label="Title"),
+                    Input(TextArea(value=self.stops[i]["description"],
+                                   on_change=lambda v: self.set_stop(
+                                       self.stops[i]["key"], "description", v),
+                                   rows=3,
+                                   placeholder="What travellers see and do here."),
+                          label="Description"),
+                    Input(TextInput(value=self.stops[i]["media"],
+                                    on_change=lambda v: self.set_stop(
+                                        self.stops[i]["key"], "media", v),
+                                    type="url",
+                                    placeholder="https://example.com/photo.jpg"),
+                          label="Photo or short video (link)",
+                          hint="An image link, a video file (.mp4) or a YouTube, "
+                               "Vimeo, TikTok or Instagram link."),
+                    Image(self.stops[i]["media"], alt=f"Stop {i + 1} photo",
+                          height=140, radius=8,
+                          visible=self.stops[i]["kind"] == "image"),
+                    Tag("Video: plays on the page", tone="info", dot=True,
+                        visible=self.stops[i]["kind"] == "video"),
+                    Tag("Video link: opens on its own site", tone="info",
+                        dot=True, visible=self.stops[i]["kind"] == "link"),
+                    gap=16,
                 ),
-                Input(TextInput(value=self.stops[i]["title"],
-                                on_change=lambda v: self.set_stop(
-                                    self.stops[i]["key"], "title", v),
-                                placeholder="e.g. The old harbour"),
-                      label="Title"),
-                Input(TextArea(value=self.stops[i]["description"],
-                               on_change=lambda v: self.set_stop(
-                                   self.stops[i]["key"], "description", v),
-                               rows=3,
-                               placeholder="What travellers see and do here."),
-                      label="Description"),
-                Input(TextInput(value=self.stops[i]["media"],
-                                on_change=lambda v: self.set_stop(
-                                    self.stops[i]["key"], "media", v),
-                                type="url",
-                                placeholder="https://example.com/photo.jpg"),
-                      label="Photo or short video (link)",
-                      hint="An image link, a video file (.mp4) or a YouTube, "
-                           "Vimeo, TikTok or Instagram link."),
-                Image(self.stops[i]["media"], alt=f"Stop {i + 1} photo",
-                      height=140, radius=8,
-                      visible=self.stops[i]["kind"] == "image"),
-                Tag("Video: plays on the page", tone="info", dot=True,
-                    visible=self.stops[i]["kind"] == "video"),
-                Tag("Video link: opens on its own site", tone="info",
-                    dot=True, visible=self.stops[i]["kind"] == "link"),
-                gap=16,
+                variant="card", padding=24,
             ),
-            variant="card", padding=24,
+            on_drop=lambda p: self.drop_stop(p, self.stops[i]["key"]),
             key=f"stop-{self.stops[i]['key']}",
         )
 
