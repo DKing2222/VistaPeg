@@ -20,6 +20,8 @@ class AppShell(Shell):
                 NavItem("Calendar & bookings", biz_url("/calendar"),
                         icon="calendar-event"),
                 NavItem("Messages", biz_url("/messages"), icon="inbox"),
+                NavItem("Import & export", biz_url("/transfer"),
+                        icon="arrows-exchange"),
             ),
             fixed=NavFixed(
                 NavItem("My profile", biz_url("/profile"), icon="user-circle"),
