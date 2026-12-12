@@ -2,7 +2,9 @@
 
 It reads the itinerary row and the guide's profile, then draws the cover,
 the stops in order (photo, video file or outside video link) and a large
-"Contact the guide" button that offers a call (tel:) or an email (mailto:).
+"Contact the guide" button that offers a call (tel:) or an email (mailto:),
+copies those details, and sends the guide a message (when the guide set up
+Messages).
 The stops can be read as a list or as a gallery, and a stylised route map
 links them in order. When the guide turns on "Steps view" in their
 profile, a third layout shows the stops as full-bleed photo cards on a
@@ -15,10 +17,11 @@ now this page shows data to them, not to anonymous visitors.
 from workpeg.ui import (
     App, State, Padding, Column, Row, Wrap, Container, ConstrainedBox,
     Expanded, Spacer, Stack, Positioned, Center, Text, Icon, Button, Image,
-    Video, Link, Avatar, Tag,
+    Video, Link, Avatar, Tag, Divider, Input, TextInput, TextArea,
     Modal, ToggleGroup, ToggleButton, Canvas, Circle, Ellipse, Path,
     CanvasText,
-    biz_url, json, math, navigate, route, set_title, store, workpeg,
+    biz_url, copy, json, math, navigate, route, set_title, store, toast,
+    user, workpeg,
 )
 
 from components import EmptyState, ErrorState, LoadingState
@@ -27,6 +30,7 @@ ITINERARIES = "vistapeg_itineraries"
 PROFILE = "vistapeg_profile"
 CALENDAR = "vistapeg_calendar"
 BOOKINGS = "vistapeg_bookings"
+MESSAGES = "vistapeg_messages"
 
 # The route map is drawn on a Canvas, the one place where raw colours are
 # expected: a canvas cannot read the theme's CSS tokens. The app is always
@@ -71,6 +75,16 @@ class ViewPage(App):
     # Online booking is open when the guide set up a calendar and this
     # tour has a duration the calendar can compute with.
     book_open = State(False)
+    # Messages: the form in the contact dialog, when the guide set up the
+    # messages table. can_contact: a phone, an email or the form exists.
+    msg_table = State("")
+    can_contact = State(False)
+    msg_name = State("")
+    msg_email = State("")
+    msg_phone = State("")
+    msg_text = State("")
+    msg_sending = State(False)
+    msg_sent = State(False)
     minutes = State(0)
     # "list" or "gallery". A display preference, so it may follow the person
     # from one visit to the next; it holds no business data.
@@ -117,6 +131,7 @@ class ViewPage(App):
                 await self.load_guide()
                 self.pick_layout()
                 await self.check_booking()
+                await self.check_messages()
             self.error = ""
         except Exception as e:
             self.error = e.message
@@ -273,6 +288,12 @@ class ViewPage(App):
         book = await workpeg.get_tables(BOOKINGS)
         self.book_open = len(cal) > 0 and len(book) > 0
 
+    async def check_messages(self):
+        tables = await workpeg.get_tables(MESSAGES)
+        self.msg_table = tables[0]["uuid"] if len(tables) > 0 else ""
+        self.can_contact = (self.phone_href != "" or self.email_href != ""
+                            or self.msg_table != "")
+
     def open_booking(self):
         navigate(biz_url(f"/view/{self.itinerary_id}/book"))
 
@@ -282,7 +303,75 @@ class ViewPage(App):
         await self.load()
 
     def open_contact(self):
+        self.msg_sent = False
+        if self.msg_name == "" and self.msg_email == "":
+            # A signed-in visitor's details are filled in for them.
+            self.msg_name = f"{user.first_name} {user.last_name}".strip()
+            self.msg_email = user.email
         self.contacting = True
+
+    def copy_phone(self):
+        copy(self.phone)
+        toast("Phone number copied", kind="success")
+
+    def copy_email(self):
+        copy(self.email_address)
+        toast("Email address copied", kind="success")
+
+    def set_msg_name(self, value):
+        self.msg_name = value
+
+    def set_msg_email(self, value):
+        self.msg_email = value.strip()
+
+    def set_msg_phone(self, value):
+        self.msg_phone = value
+
+    def set_msg_text(self, value):
+        self.msg_text = value
+
+    def message_problem(self):
+        if self.msg_text.strip() == "":
+            return "Write your message first."
+        if self.msg_name.strip() == "":
+            return "Enter your name."
+        if self.msg_email == "" and self.msg_phone.strip() == "":
+            return "Add an email or a phone number so the guide can " \
+                   "answer you."
+        if self.msg_email != "" and ("@" not in self.msg_email
+                                     or "." not in self.msg_email):
+            return "This email address is not valid."
+        return ""
+
+    async def send_message(self):
+        if self.msg_sending or self.msg_table == "":
+            return
+        reason = self.message_problem()
+        if reason != "":
+            toast(reason, kind="warning")
+            return
+        self.msg_sending = True
+        try:
+            top = await workpeg.get_rows(self.msg_table, limit=1)
+            position = top[0]["position"] + 1000 if len(top) > 0 else 1000
+            await workpeg.add_row(self.msg_table, {
+                "data": {
+                    "itinerary_id": self.itinerary_id,
+                    "tour": self.title,
+                    "name": self.msg_name.strip(),
+                    "email": self.msg_email,
+                    "phone": self.msg_phone.strip(),
+                    "message": self.msg_text.strip(),
+                    "read": False,
+                    "account": user.email,
+                },
+                "position": position,
+            })
+            self.msg_text = ""
+            self.msg_sent = True
+        except Exception as e:
+            toast(e.message, kind="danger")
+        self.msg_sending = False
 
     def close_contact(self):
         self.contacting = False
@@ -388,7 +477,7 @@ class ViewPage(App):
             # contact in sight before the traveller scrolls.
             Button("Contact", variant="outline-gray", icon="message",
                    on_click=self.open_contact,
-                   visible=self.phone_href != "" or self.email_href != ""),
+                   visible=self.can_contact),
             align="center", gap=16,
             visible=self.guide_name != "",
         )
@@ -696,13 +785,12 @@ class ViewPage(App):
                     Button("Contact the guide", variant="outline-gray",
                            icon="message", full_width=True,
                            on_click=self.open_contact,
-                           visible=self.phone_href != ""
-                           or self.email_href != ""),
+                           visible=self.can_contact),
                     gap=16,
                 ),
                 variant="card", padding=24,
             )
-        elif self.phone_href == "" and self.email_href == "":
+        elif not self.can_contact:
             return EmptyState(
                 "address-book", "No contact details yet",
                 "Add a phone number or an email in My profile, and a "
@@ -726,9 +814,80 @@ class ViewPage(App):
 
     def contact_options(self):
         return Column(
-            Link(f"Call {self.phone}", href=self.phone_href, icon="phone",
-                 visible=self.phone_href != ""),
-            Link(f"Email {self.email_address}", href=self.email_href,
-                 icon="mail", visible=self.email_href != ""),
+            Row(
+                Icon("phone", size=20),
+                Expanded(Link(self.phone, href=self.phone_href)),
+                Button("", icon="copy", variant="ghost-gray", size="sm",
+                       aria_label="Copy the phone number",
+                       on_click=self.copy_phone),
+                align="center", gap=8,
+                visible=self.phone_href != "",
+            ),
+            Row(
+                Icon("mail", size=20),
+                Expanded(Link(self.email_address, href=self.email_href)),
+                Button("", icon="copy", variant="ghost-gray", size="sm",
+                       aria_label="Copy the email address",
+                       on_click=self.copy_email),
+                align="center", gap=8,
+                visible=self.email_href != "",
+            ),
+            Divider(visible=self.msg_table != ""
+                    and (self.phone_href != "" or self.email_href != "")),
+            self.message_form(),
             gap=16,
         )
+
+    def message_form(self):
+        if self.msg_table == "":
+            return Text("", visible=False)
+        elif self.msg_sent:
+            return Column(
+                Row(Icon("circle-check", size=20),
+                    Text("Message sent. The guide will answer you soon.",
+                         weight="medium"),
+                    align="center", gap=8),
+                Button("Write another message", variant="link-gray",
+                       on_click=self.write_again),
+                gap=8, align="start",
+            )
+        else:
+            return Column(
+                Text("Send a message", variant="heading"),
+                Input(TextArea(value=self.msg_text,
+                               on_change=self.set_msg_text, rows=4,
+                               placeholder="Your question about this "
+                                           "tour..."),
+                      label="Message"),
+                Input(TextInput(value=self.msg_name,
+                                on_change=self.set_msg_name,
+                                placeholder="Your full name",
+                                autocomplete="name"),
+                      label="Name"),
+                Wrap(
+                    Input(TextInput(value=self.msg_email,
+                                    on_change=self.set_msg_email,
+                                    type="email",
+                                    placeholder="you@example.com",
+                                    autocomplete="email"),
+                          label="Email"),
+                    Input(TextInput(value=self.msg_phone,
+                                    on_change=self.set_msg_phone, type="tel",
+                                    placeholder="+243 970 000 000",
+                                    autocomplete="tel"),
+                          label="Phone (optional)"),
+                    spacing=16, run_spacing=16,
+                ),
+                Row(Spacer(), self.send_button()),
+                gap=16,
+            )
+
+    def write_again(self):
+        self.msg_sent = False
+
+    def send_button(self):
+        if self.msg_sending:
+            return Button("Sending...", disabled=True)
+        else:
+            return Button("Send message", icon="send",
+                          on_click=self.send_message)

@@ -19,6 +19,7 @@ class AppShell(Shell):
                 NavItem("New itinerary", biz_url("/create"), icon="plus"),
                 NavItem("Calendar & bookings", biz_url("/calendar"),
                         icon="calendar-event"),
+                NavItem("Messages", biz_url("/messages"), icon="inbox"),
             ),
             fixed=NavFixed(
                 NavItem("My profile", biz_url("/profile"), icon="user-circle"),

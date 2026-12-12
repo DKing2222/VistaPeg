@@ -17,6 +17,7 @@ from pages.profile import ProfilePage
 from pages.view import ViewPage
 from pages.book import BookPage
 from pages.calendar import CalendarPage
+from pages.messages import MessagesPage
 from pages.not_found import NotFoundPage
 
 
@@ -82,6 +83,7 @@ class Main(Router):
             Route("/view/[itinerary_id]", ViewPage),
             Route("/view/[itinerary_id]/book", BookPage),
             Route("/calendar", CalendarPage),
+            Route("/messages", MessagesPage),
         ]),
     ]
     not_found = NotFoundPage
