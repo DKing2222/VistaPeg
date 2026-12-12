@@ -9,7 +9,7 @@ of every itinerary to show one.
 from workpeg.ui import (
     App, State, Padding, Column, Row, Container, ConstrainedBox, Expanded,
     Spacer, Wrap, Text, Icon, Button, Image, Input, TextInput, TextArea, Tag,
-    Code, Draggable, DropTarget, Tooltip, Select, SizedBox, biz_url, copy, json, location, navigate, route, set_title, store, toast,
+    Code, Draggable, DropTarget, Tooltip, Select, SizedBox, Switch, biz_url, copy, json, location, navigate, route, set_title, store, toast,
     workpeg,
 )
 
@@ -44,7 +44,8 @@ class EditorPage(App):
     duration = State("")       # free text: "3 hours", "Half day"
     price = State("")          # as typed; a number once saved
     currency = State("USD")
-    # Lists made before duration and price existed lack their columns, and
+    loop = State(False)        # a round trip: the tour ends at the first stop
+    # Lists made before these tour details existed lack their columns, and
     # the server drops values for columns it does not have. The guide adds
     # them with one button (upgrade), never on page load.
     has_extras = State(True)
@@ -75,7 +76,7 @@ class EditorPage(App):
         table = await workpeg.get_table(self.table)
         ids = [c["id"] for c in table.get("columns", [])]
         self.has_extras = ("duration" in ids and "price" in ids
-                           and "currency" in ids)
+                           and "currency" in ids and "loop" in ids)
 
     async def load(self):
         try:
@@ -100,6 +101,7 @@ class EditorPage(App):
         price = row["data"].get("price", None)
         self.price = "" if price is None else f"{price}"
         self.currency = row["data"].get("currency", "") or "USD"
+        self.loop = row["data"].get("loop", False) == True
         raw = row["data"].get("stops", "")
         saved = json.loads(raw) if raw else []
         stops = []
@@ -144,6 +146,8 @@ class EditorPage(App):
                      "options": {"min": 0, "decimal_places": 2}},
                     {"id": "currency", "name": "Currency",
                      "type": "currency", "position": 7000},
+                    {"id": "loop", "name": "Round trip", "type": "boolean",
+                     "position": 8000},
                 ],
             })
             self.table = made["uuid"]
@@ -156,7 +160,9 @@ class EditorPage(App):
         self.setting_up = False
 
     async def upgrade(self):
-        """Add the duration, price and currency columns to an older list.
+        """Add the tour detail columns an older list is missing.
+
+        They are duration, price, currency and loop (round trip).
 
         Every column the table already has is sent back unchanged, so no
         itinerary loses anything; the new ones are added after them. The
@@ -180,10 +186,13 @@ class EditorPage(App):
             if "currency" not in ids:
                 columns.append({"id": "currency", "name": "Currency",
                                 "type": "currency", "position": 7000})
+            if "loop" not in ids:
+                columns.append({"id": "loop", "name": "Round trip",
+                                "type": "boolean", "position": 8000})
             await workpeg.update_table(self.table, {"columns": columns})
             await self.check_extras()
             if self.has_extras:
-                toast("Duration and price are ready", kind="success")
+                toast("Tour details are ready", kind="success")
             else:
                 toast("Workpeg did not add the new columns. Nothing else "
                       "changed.", kind="warning")
@@ -201,6 +210,9 @@ class EditorPage(App):
 
     def set_currency(self, value):
         self.currency = value
+
+    def set_loop(self, value):
+        self.loop = value
 
     def set_title_value(self, value):
         self.title = value
@@ -335,10 +347,11 @@ class EditorPage(App):
         data = {}
         if self.itinerary_id != 0:
             for key in self.row["data"]:
-                # This page owns duration, price and currency once their
-                # columns exist: a cleared field must stay cleared.
+                # This page owns the tour details once their columns
+                # exist: a cleared field must stay cleared.
                 if not (self.has_extras
-                        and key in ["duration", "price", "currency"]):
+                        and key in ["duration", "price", "currency",
+                                    "loop"]):
                     data[key] = self.row["data"][key]
         data["title"] = self.title.strip()
         data["description"] = self.description.strip()
@@ -350,6 +363,7 @@ class EditorPage(App):
             if self.price != "":
                 data["price"] = float(self.price)
                 data["currency"] = self.currency
+            data["loop"] = self.loop
         try:
             if self.itinerary_id != 0:
                 self.row = await workpeg.update_row(
@@ -549,14 +563,20 @@ class EditorPage(App):
                     ),
                     gap=16, align="start",
                 ),
+                Switch(checked=self.loop, on_change=self.set_loop,
+                       label="Round trip",
+                       description="The tour ends back at the first stop. "
+                                   "The route map then draws a closed "
+                                   "loop."),
                 gap=16,
             )
         else:
             return Column(
-                Text("Duration and price", weight="semibold"),
-                Text("Your itinerary list was made before duration and "
-                     "price existed. Add them once; every itinerary keeps "
-                     "what it has.", variant="muted"),
+                Text("Tour details", weight="semibold"),
+                Text("Your itinerary list was made before some tour "
+                     "details existed (duration, price, round trip). Add "
+                     "them once; every itinerary keeps what it has.",
+                     variant="muted"),
                 self.upgrade_button(),
                 gap=8, align="start",
             )
@@ -565,7 +585,7 @@ class EditorPage(App):
         if self.upgrading:
             return Button("Adding...", variant="outline-gray", disabled=True)
         else:
-            return Button("Add duration and price", variant="outline-gray",
+            return Button("Add tour details", variant="outline-gray",
                           icon="plus", on_click=self.upgrade)
 
     def stop_card(self, i):

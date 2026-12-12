@@ -16,8 +16,9 @@ from workpeg.ui import (
     App, State, Padding, Column, Row, Wrap, Container, ConstrainedBox,
     Expanded, Spacer, Stack, Positioned, Center, Text, Icon, Button, Image,
     Video, Link, Avatar, Tag,
-    Modal, ToggleGroup, ToggleButton, Canvas, Circle, Path, CanvasText,
-    biz_url, json, navigate, route, set_title, store, workpeg,
+    Modal, ToggleGroup, ToggleButton, Canvas, Circle, Ellipse, Path,
+    CanvasText,
+    biz_url, json, math, navigate, route, set_title, store, workpeg,
 )
 
 from components import EmptyState, ErrorState, LoadingState
@@ -34,6 +35,12 @@ MAP_LEFT = 44
 MAP_RIGHT = 276
 MAP_TOP = 36
 MAP_STEP = 76              # vertical distance between two stops
+# A round trip of three stops or more is drawn as a ring instead: the stops
+# go clockwise from the top around an oval, and the trail closes on itself.
+RING_CENTRE = 160
+RING_RX = 36               # narrow, so the labels beside it have room
+RING_MIN_RY = 70
+RING_RY_PER_STOP = 22
 ROUTE_COLOUR = "#f5a524"
 ROUTE_TRAIL = "rgba(245, 165, 36, 0.45)"
 MARKER_TEXT = "#1a1205"
@@ -71,6 +78,18 @@ class ViewPage(App):
     map_points = State([])
     map_markers = State([])
     map_height = State(0)
+    # A round trip's trail is the oval its stops sit on; rx 0 draws none.
+    ring_cy = State(0)
+    ring_rx = State(0)
+    ring_ry = State(0)
+    map_caption = State("")    # "5 stops" or "5 stops, round trip"
+    # A ring around stop 1 marks where a round trip starts and ends; r 0
+    # draws nothing.
+    start_x = State(0)
+    start_y = State(0)
+    start_ring = State(0)
+    loop = State(False)        # the itinerary is a round trip
+    first_title = State("")
     duration = State("")
     price = State("")          # ready to show: "25 USD", "Free" or ""
 
@@ -103,13 +122,12 @@ class ViewPage(App):
         self.duration = row["data"].get("duration", "")
         self.price = self.price_label(row["data"].get("price", None),
                                       row["data"].get("currency", ""))
+        self.loop = row["data"].get("loop", False) == True
         set_title(self.title)
         store.page_title = self.title
         raw = row["data"].get("stops", "")
         saved = json.loads(raw) if raw else []
         stops = []
-        points = []
-        markers = []
         number = 1
         for s in saved:
             media = s.get("media", "")
@@ -122,23 +140,74 @@ class ViewPage(App):
                           "media": media, "kind": self.kind_of(media),
                           "first": number == 1,
                           "last": number == len(saved)})
-            # The route zigzags down the card: odd stops on the left, even
-            # stops on the right, each label on the inner side of its marker.
+            number += 1
+        self.stops = stops
+        self.first_title = stops[0]["title"] if len(stops) > 0 else ""
+        count = "1 stop" if len(stops) == 1 else f"{len(stops)} stops"
+        if self.loop and len(stops) >= 3:
+            self.ring_map(stops)
+            self.map_caption = f"{count}, round trip"
+        else:
+            self.zigzag_map(stops)
+            self.map_caption = count
+
+    def zigzag_map(self, stops):
+        # The route zigzags down the card: odd stops on the left, even
+        # stops on the right, each label on the inner side of its marker.
+        points = []
+        markers = []
+        for s in stops:
+            number = s["number"]
             left = number % 2 == 1
             x = MAP_LEFT if left else MAP_RIGHT
             y = MAP_TOP + (number - 1) * MAP_STEP
-            label = title[:18] + "..." if len(title) > 18 else title
+            label = (s["title"][:18] + "..." if len(s["title"]) > 18
+                     else s["title"])
             points.append([x, y])
             markers.append({"number": number, "x": x, "y": y,
                             "label": label,
                             "lx": x + 26 if left else x - 26,
                             "align": "left" if left else "right"})
-            number += 1
-        self.stops = stops
         self.map_points = points
         self.map_markers = markers
+        self.ring_rx = 0
+        self.ring_ry = 0
+        self.start_ring = 0
         self.map_height = (MAP_TOP * 2 + (len(points) - 1) * MAP_STEP
                            if len(points) > 0 else 0)
+
+    def ring_map(self, stops):
+        # Clockwise from the top of an oval that grows with the number of
+        # stops. A label sits outside its marker: to the right on the right
+        # half (and at the very top and bottom), to the left otherwise.
+        count = len(stops)
+        ry = max(RING_MIN_RY, count * RING_RY_PER_STOP)
+        cy = MAP_TOP + ry
+        points = []
+        markers = []
+        for s in stops:
+            angle = -math.pi / 2 + 2 * math.pi * (s["number"] - 1) / count
+            x = round(RING_CENTRE + RING_RX * math.cos(angle))
+            y = round(cy + ry * math.sin(angle))
+            right = math.cos(angle) > -0.01
+            label = (s["title"][:12] + "..." if len(s["title"]) > 12
+                     else s["title"])
+            points.append([x, y])
+            markers.append({"number": s["number"], "x": x, "y": y,
+                            "label": label,
+                            "lx": x + 24 if right else x - 24,
+                            "align": "left" if right else "right"})
+        # The stops sit exactly on this oval, so it is the closed trail;
+        # no open path is drawn.
+        self.map_points = []
+        self.map_markers = markers
+        self.ring_cy = cy
+        self.ring_rx = RING_RX
+        self.ring_ry = ry
+        self.start_x = points[0][0]
+        self.start_y = points[0][1]
+        self.start_ring = 21
+        self.map_height = MAP_TOP * 2 + 2 * ry
 
     def price_label(self, price, currency):
         """25 -> "25 USD", 12.5 -> "12.50 USD", 0 -> "Free", none -> ""."""
@@ -253,6 +322,8 @@ class ViewPage(App):
                     Wrap(
                         Tag(self.duration, tone="neutral", icon="clock",
                             visible=self.duration != ""),
+                        Tag("Round trip", tone="info", icon="repeat",
+                            visible=self.loop),
                         Tag(self.price, tone="success", icon="cash",
                             visible=self.price != ""),
                         spacing=8, run_spacing=8,
@@ -263,6 +334,16 @@ class ViewPage(App):
                 self.route_map(),
                 self.stops_header(),
                 self.stops_body(),
+                Container(
+                    Row(
+                        Icon("repeat", size=20),
+                        Text(f"Round trip: the tour ends back at stop 1, "
+                             f"{self.first_title}."),
+                        align="center", gap=8,
+                    ),
+                    variant="card", padding=16,
+                    visible=self.loop and len(self.stops) > 1,
+                ),
                 self.contact_card(),
                 Modal(
                     self.contact_options(),
@@ -305,12 +386,16 @@ class ViewPage(App):
                     Icon("route", size=20),
                     Text("Route", variant="heading"),
                     Spacer(),
-                    Text(f"{len(self.stops)} stops", variant="muted"),
+                    Text(self.map_caption, variant="muted"),
                     align="center", gap=8,
                 ),
                 Canvas(
                     Path(points=self.map_points, stroke=ROUTE_TRAIL, width=4,
                          smooth=True),
+                    Ellipse(x=RING_CENTRE, y=self.ring_cy, rx=self.ring_rx,
+                            ry=self.ring_ry, stroke=ROUTE_TRAIL, width=4),
+                    Circle(x=self.start_x, y=self.start_y, r=self.start_ring,
+                           stroke=ROUTE_COLOUR, width=2),
                     *[Circle(x=m["x"], y=m["y"], r=15, fill=ROUTE_COLOUR)
                       for m in self.map_markers],
                     *[CanvasText(f"{m['number']}", x=m["x"], y=m["y"] + 5,
