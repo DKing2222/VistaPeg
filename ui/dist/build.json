@@ -5,12 +5,12 @@
     "chrome_source": "auto",
     "fonts": null,
     "icons_href": "/icons.css",
-    "icons_ver": "743164f6",
+    "icons_ver": "12e558e4",
     "peg_namespace": "vista",
     "uses_chrome": true,
     "uses_icons": true,
     "uses_rtc": false,
-    "ver": "3db39c03"
+    "ver": "716d2d9a"
   },
   "sdk": "0.176.0"
 }

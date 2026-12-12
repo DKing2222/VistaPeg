@@ -9,8 +9,9 @@ of every itinerary to show one.
 from workpeg.ui import (
     App, State, Padding, Column, Row, Container, ConstrainedBox, Expanded,
     Spacer, Wrap, Text, Icon, Button, Image, Input, TextInput, TextArea, Tag,
-    Code, Draggable, DropTarget, Tooltip, Select, SizedBox, Switch, biz_url, copy, json, location, navigate, route, set_title, store, toast,
-    workpeg,
+    Code, Draggable, DropTarget, Tooltip, Select, SizedBox, Switch,
+    ToggleGroup, ToggleButton, biz_url, copy, json, location, navigate,
+    route, set_title, store, toast, workpeg,
 )
 
 from components import EmptyState, ErrorState, LoadingState, PageHeader
@@ -41,7 +42,17 @@ class EditorPage(App):
     # preview and is worked out whenever the link changes, never in build().
     stops = State([])
     next_key = State(1)
-    duration = State("")       # free text: "3 hours", "Half day"
+    # The duration is an object the booking calendar can compute with:
+    # either a same-day tour of hours and minutes ("day"), or a tour of
+    # whole days ("days"). It is saved as minutes in "duration_minutes"
+    # (a multiple of 1440 for whole days) and, for display, as a label in
+    # "duration". The pickers hold strings, as a Select does.
+    dur_mode = State("day")
+    dur_days = State("1")
+    dur_hours = State("0")
+    dur_mins = State("0")
+    dur_total = State(0)       # minutes; 0 means "not set"
+    old_duration = State("")   # free text saved before durations had parts
     price = State("")          # as typed; a number once saved
     currency = State("USD")
     loop = State(False)        # a round trip: the tour ends at the first stop
@@ -76,7 +87,8 @@ class EditorPage(App):
         table = await workpeg.get_table(self.table)
         ids = [c["id"] for c in table.get("columns", [])]
         self.has_extras = ("duration" in ids and "price" in ids
-                           and "currency" in ids and "loop" in ids)
+                           and "currency" in ids and "loop" in ids
+                           and "duration_minutes" in ids)
 
     async def load(self):
         try:
@@ -97,7 +109,18 @@ class EditorPage(App):
         self.title = row["data"]["title"]
         self.description = row["data"].get("description", "")
         self.cover = row["data"].get("cover_url", "")
-        self.duration = row["data"].get("duration", "")
+        minutes = row["data"].get("duration_minutes", None)
+        minutes = int(minutes) if minutes is not None and minutes != "" else 0
+        if minutes >= 1440 and minutes % 1440 == 0:
+            self.dur_mode = "days"
+            self.dur_days = f"{minutes // 1440}"
+        elif minutes > 0:
+            self.dur_mode = "day"
+            self.dur_hours = f"{minutes // 60}"
+            self.dur_mins = f"{minutes % 60}"
+        self.dur_total = minutes
+        self.old_duration = (row["data"].get("duration", "")
+                             if minutes == 0 else "")
         price = row["data"].get("price", None)
         self.price = "" if price is None else f"{price}"
         self.currency = row["data"].get("currency", "") or "USD"
@@ -141,6 +164,9 @@ class EditorPage(App):
                      "type": "text", "position": 4000},
                     {"id": "duration", "name": "Duration", "type": "text",
                      "position": 5000},
+                    {"id": "duration_minutes", "name": "Duration (minutes)",
+                     "type": "number", "position": 5500,
+                     "options": {"min": 0, "decimal_places": 0}},
                     {"id": "price", "name": "Price", "type": "number",
                      "position": 6000,
                      "options": {"min": 0, "decimal_places": 2}},
@@ -162,7 +188,8 @@ class EditorPage(App):
     async def upgrade(self):
         """Add the tour detail columns an older list is missing.
 
-        They are duration, price, currency and loop (round trip).
+        They are duration (as a label and as minutes), price, currency and
+        loop (round trip).
 
         Every column the table already has is sent back unchanged, so no
         itinerary loses anything; the new ones are added after them. The
@@ -189,6 +216,12 @@ class EditorPage(App):
             if "loop" not in ids:
                 columns.append({"id": "loop", "name": "Round trip",
                                 "type": "boolean", "position": 8000})
+            if "duration_minutes" not in ids:
+                columns.append({"id": "duration_minutes",
+                                "name": "Duration (minutes)",
+                                "type": "number", "position": 5500,
+                                "options": {"min": 0,
+                                            "decimal_places": 0}})
             await workpeg.update_table(self.table, {"columns": columns})
             await self.check_extras()
             if self.has_extras:
@@ -202,8 +235,42 @@ class EditorPage(App):
 
     # --- The itinerary's own fields -------------------------------------
 
-    def set_duration(self, value):
-        self.duration = value
+    def set_dur_mode(self, value):
+        self.dur_mode = "days" if value == "days" else "day"
+        self.count_duration()
+
+    def set_dur_days(self, value):
+        self.dur_days = value
+        self.count_duration()
+
+    def set_dur_hours(self, value):
+        self.dur_hours = value
+        self.count_duration()
+
+    def set_dur_mins(self, value):
+        self.dur_mins = value
+        self.count_duration()
+
+    def count_duration(self):
+        if self.dur_mode == "days":
+            self.dur_total = int(self.dur_days or "1") * 1440
+        else:
+            self.dur_total = (int(self.dur_hours or "0") * 60
+                              + int(self.dur_mins or "0"))
+
+    def duration_label(self, minutes):
+        """1440 -> "1 day", 150 -> "2 h 30 min", 45 -> "45 min"."""
+        if minutes >= 1440 and minutes % 1440 == 0:
+            days = minutes // 1440
+            return "1 day" if days == 1 else f"{days} days"
+        hours = minutes // 60
+        mins = minutes % 60
+        if hours > 0 and mins > 0:
+            return f"{hours} h {mins} min"
+        elif hours > 0:
+            return f"{hours} h"
+        else:
+            return f"{mins} min"
 
     def set_price(self, value):
         self.price = value.strip()
@@ -350,16 +417,17 @@ class EditorPage(App):
                 # This page owns the tour details once their columns
                 # exist: a cleared field must stay cleared.
                 if not (self.has_extras
-                        and key in ["duration", "price", "currency",
-                                    "loop"]):
+                        and key in ["duration", "duration_minutes",
+                                    "price", "currency", "loop"]):
                     data[key] = self.row["data"][key]
         data["title"] = self.title.strip()
         data["description"] = self.description.strip()
         data["cover_url"] = self.cover
         data["stops"] = json.dumps(stops)
         if self.has_extras:
-            if self.duration.strip() != "":
-                data["duration"] = self.duration.strip()
+            if self.dur_total > 0:
+                data["duration_minutes"] = self.dur_total
+                data["duration"] = self.duration_label(self.dur_total)
             if self.price != "":
                 data["price"] = float(self.price)
                 data["currency"] = self.currency
@@ -540,10 +608,7 @@ class EditorPage(App):
     def extras(self):
         if self.has_extras:
             return Column(
-                Input(TextInput(value=self.duration,
-                                on_change=self.set_duration,
-                                placeholder="e.g. 3 hours, Half day"),
-                      label="Duration"),
+                self.duration_section(),
                 Row(
                     Expanded(
                         Input(TextInput(value=self.price,
@@ -579,6 +644,50 @@ class EditorPage(App):
                      variant="muted"),
                 self.upgrade_button(),
                 gap=8, align="start",
+            )
+
+    def duration_section(self):
+        return Column(
+            Row(
+                Expanded(Text("Duration", variant="label")),
+                ToggleGroup(
+                    ToggleButton(Text("Same day"), value="day"),
+                    ToggleButton(Text("Several days"), value="days"),
+                    value=self.dur_mode, on_change=self.set_dur_mode,
+                    label="Kind of tour", size="sm",
+                ),
+                align="center", gap=8,
+            ),
+            self.duration_pickers(),
+            Text("Bookings use the duration to find times that fit your "
+                 "calendar. Leave it at 0 to take no bookings for this "
+                 "tour.", variant="caption"),
+            Text(f"Saved before as \"{self.old_duration}\": pick it again "
+                 "so bookings can use it.", tone="warning",
+                 visible=self.old_duration != "" and self.dur_total == 0),
+            gap=8,
+        )
+
+    def duration_pickers(self):
+        if self.dur_mode == "days":
+            return Select(options=["1", "2", "3", "4", "5", "6", "7", "8",
+                                   "9", "10", "11", "12", "13", "14"],
+                          value=self.dur_days, on_change=self.set_dur_days,
+                          label="Days",
+                          hint="Whole days, from your opening time on the "
+                               "first day to your closing time on the last.")
+        else:
+            return Row(
+                Expanded(Select(
+                    options=["0", "1", "2", "3", "4", "5", "6", "7", "8",
+                             "9", "10", "11", "12", "13", "14", "15", "16"],
+                    value=self.dur_hours, on_change=self.set_dur_hours,
+                    label="Hours")),
+                Expanded(Select(
+                    options=["0", "15", "30", "45"],
+                    value=self.dur_mins, on_change=self.set_dur_mins,
+                    label="Minutes")),
+                gap=16,
             )
 
     def upgrade_button(self):
