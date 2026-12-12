@@ -20,7 +20,7 @@ time.
 """
 from workpeg.ui import (
     App, State, Padding, Column, Row, Wrap, Container, ConstrainedBox,
-    Expanded, Spacer, Text, Icon, Button, Link, Tag, Modal, Tabs, Tab,
+    Expanded, Spacer, Text, Icon, Button, Link, Tag, Dot, Modal, Tabs, Tab,
     ToggleGroup, ToggleButton, Switch, Input, TextInput, DateInput,
     TimeInput, CalendarDatePicker, dates, on_table_change, set_title, store,
     toast, workpeg,
@@ -60,7 +60,12 @@ class CalendarPage(App):
     #            "account", "when", "requested", "phone_href", "email_href"}
     blocks = State([])
     bookings = State([])
-    markers = State({})        # day -> number of bookings that day
+    # How the month colours each day, worked out in load():
+    # day_marks: day -> "c" (a confirmed booking), "p" (a pending one) or
+    # "cp" (both); time_off: day -> "all" (a whole day off) or "part" (some
+    # hours off).
+    day_marks = State({})
+    time_off = State({})
 
     # The Calendar tab's picked day and what it holds.
     day = State("")
@@ -141,6 +146,7 @@ class CalendarPage(App):
             self.opens = hours["data"].get("opens", DEFAULT_OPENS)
             self.closes = hours["data"].get("closes", DEFAULT_CLOSES)
         blocks = []
+        time_off = {}
         for r in rows:
             if r["data"]["kind"] == "block":
                 d = r["data"]
@@ -157,7 +163,15 @@ class CalendarPage(App):
                                "from_time": start, "to_time": end,
                                "note": d.get("note", ""),
                                "label": f"{when} · {hours_text}"})
+                n = dates.days_between(date, end_date)
+                for k in range(n + 1 if n is not None and n < 366 else 1):
+                    day = dates.add_days(date, k)
+                    if all_day or time_off.get(day, "") == "all":
+                        time_off[day] = "all"
+                    else:
+                        time_off[day] = "part"
         self.blocks = blocks
+        self.time_off = time_off
 
     def read_bookings(self, rows):
         # Sorted by the tour's start, soonest first. sorted() takes plain
@@ -170,7 +184,7 @@ class CalendarPage(App):
             if row is not None:
                 ordered.append(row)
         bookings = []
-        markers = {}
+        marks = {}
         for r in ordered:
             d = r["data"]
             starts = d["starts"]
@@ -206,13 +220,17 @@ class CalendarPage(App):
                 "email_href": f"mailto:{email}" if email != "" else "",
             })
             if status != "declined":
-                # A dot on every day the booking covers (14 days at most).
+                # A dot on every day the booking covers (14 days at most):
+                # "c" for confirmed, "p" for pending, "cp" for both.
+                mark = "c" if status == "confirmed" else "p"
                 n = dates.days_between(date, end_date)
                 for k in range(n + 1 if n is not None and n < 14 else 1):
                     day = dates.add_days(date, k)
-                    markers[day] = markers.get(day, 0) + 1
+                    had = marks.get(day, "")
+                    if mark not in had:
+                        marks[day] = "cp" if had != "" else mark
         self.bookings = bookings
-        self.markers = markers
+        self.day_marks = marks
         self.pending_count = len([b for b in bookings
                                   if b["status"] == "pending"])
         self.confirmed_count = len([b for b in bookings
@@ -599,18 +617,74 @@ class CalendarPage(App):
 
     def calendar_tab(self):
         return Column(
-            Container(self.hours_card(), variant="card", padding=24),
             Wrap(
-                CalendarDatePicker(
-                    value=self.day, on_change=self.set_day,
-                    markers=self.markers, markers_max_count=3,
-                    label="Pick a day to see its bookings",
+                Column(
+                    CalendarDatePicker(
+                        value=self.day, on_change=self.set_day,
+                        day_builder=self.day_cell,
+                        label="Pick a day to see its bookings",
+                    ),
+                    self.legend(),
+                    gap=8,
                 ),
                 Container(self.day_panel(), variant="card", padding=24,
                           width=380, style={"@compact": {"width": "100%"}}),
                 spacing=24, run_spacing=24,
             ),
+            Container(self.hours_card(), variant="card", padding=24),
             gap=24,
+        )
+
+    # A day of the month: its number, tinted red on a whole day off, over
+    # a row of dots: green for a confirmed booking, orange for a pending
+    # one (the colours of the Bookings tab's tags), grey for some hours
+    # off. The row keeps its height when empty, so the numbers line up.
+
+    def day_cell(self, day):
+        return Column(
+            self.day_number(day),
+            Row(
+                Dot(color="var(--color-success-text)",
+                    style={"width": "6px", "height": "6px"},
+                    visible="c" in self.day_marks.get(day["date"], "")),
+                Dot(color="var(--color-warning-text)",
+                    style={"width": "6px", "height": "6px"},
+                    visible="p" in self.day_marks.get(day["date"], "")),
+                Dot(color="var(--color-icon-tertiary)",
+                    style={"width": "6px", "height": "6px"},
+                    visible=self.time_off.get(day["date"], "") == "part"),
+                gap=2,
+            ),
+            gap=2, align="center",
+        )
+
+    def day_number(self, day):
+        if self.time_off.get(day["date"], "") == "all":
+            return Container(
+                Text(day["label"], tone="danger", weight="semibold"),
+                style={"background": "var(--color-critical-bg)",
+                       "borderRadius": "999px",
+                       "padding": "0 var(--space-xs)"},
+            )
+        else:
+            return Text(day["label"])
+
+    def legend(self):
+        return Wrap(
+            Row(Dot(color="var(--color-success-text)"),
+                Text("Confirmed", variant="caption"), gap=4,
+                align="center"),
+            Row(Dot(color="var(--color-warning-text)"),
+                Text("Pending", variant="caption"), gap=4, align="center"),
+            Row(Container(Text("12", variant="caption", tone="danger"),
+                          style={"background": "var(--color-critical-bg)",
+                                 "borderRadius": "999px",
+                                 "padding": "0 var(--space-xs)"}),
+                Text("Day off", variant="caption"), gap=4, align="center"),
+            Row(Dot(color="var(--color-icon-tertiary)"),
+                Text("Some hours off", variant="caption"), gap=4,
+                align="center"),
+            spacing=16, run_spacing=8,
         )
 
     def hours_card(self):
