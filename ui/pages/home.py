@@ -79,10 +79,26 @@ class HomePage(App):
                 "description": short,
                 "cover": r["data"].get("cover_url", ""),
                 "stops": "1 stop" if len(stops) == 1 else f"{len(stops)} stops",
+                "duration": r["data"].get("duration", ""),
+                "price": self.price_label(r["data"].get("price", None),
+                                          r["data"].get("currency", "")),
                 "added": dates.format(
                     dates.to_epoch(r["created_at"][:19], "UTC"), "medium"),
             })
         return cards
+
+    def price_label(self, price, currency):
+        """25 -> "25 USD", 12.5 -> "12.50 USD", 0 -> "Free", none -> ""."""
+        if price is None or price == "":
+            return ""
+        amount = float(price)
+        if amount == 0:
+            return "Free"
+        whole = amount == int(amount)
+        text = f"{int(amount)}" if whole else f"{round(amount * 100) / 100}"
+        if not whole and len(text) - text.index(".") == 2:
+            text = text + "0"
+        return f"{text} {currency}" if currency else text
 
     async def retry(self):
         self.loading = True
@@ -227,11 +243,15 @@ class HomePage(App):
                          visible=c["description"] != ""),
                     gap=4,
                 ),
-                Row(
+                Wrap(
                     Tag(c["stops"], tone="neutral",
                         icon="map-pin"),
+                    Tag(c["duration"], tone="neutral", icon="clock",
+                        visible=c["duration"] != ""),
+                    Tag(c["price"], tone="success", icon="cash",
+                        visible=c["price"] != ""),
                     Text(f"Added {c['added']}", variant="caption"),
-                    align="center", gap=8,
+                    spacing=8, run_spacing=8, cross_alignment="center",
                 ),
                 Wrap(
                     Button("Copy link", variant="secondary-color",
