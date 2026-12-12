@@ -25,6 +25,8 @@ from components import EmptyState, ErrorState, LoadingState
 
 ITINERARIES = "vistapeg_itineraries"
 PROFILE = "vistapeg_profile"
+CALENDAR = "vistapeg_calendar"
+BOOKINGS = "vistapeg_bookings"
 
 # The route map is drawn on a Canvas, the one place where raw colours are
 # expected: a canvas cannot read the theme's CSS tokens. The app is always
@@ -66,6 +68,10 @@ class ViewPage(App):
     email_address = State("")
     email_href = State("")
     contacting = State(False)
+    # Online booking is open when the guide set up a calendar and this
+    # tour has a duration the calendar can compute with.
+    book_open = State(False)
+    minutes = State(0)
     # "list" or "gallery". A display preference, so it may follow the person
     # from one visit to the next; it holds no business data.
     layout = State("list", persist="vistapeg-stops-layout")
@@ -110,6 +116,7 @@ class ViewPage(App):
                 self.show(row)
                 await self.load_guide()
                 self.pick_layout()
+                await self.check_booking()
             self.error = ""
         except Exception as e:
             self.error = e.message
@@ -123,6 +130,9 @@ class ViewPage(App):
         self.price = self.price_label(row["data"].get("price", None),
                                       row["data"].get("currency", ""))
         self.loop = row["data"].get("loop", False) == True
+        minutes = row["data"].get("duration_minutes", None)
+        self.minutes = (int(minutes) if minutes is not None and minutes != ""
+                        else 0)
         set_title(self.title)
         store.page_title = self.title
         raw = row["data"].get("stops", "")
@@ -254,6 +264,17 @@ class ViewPage(App):
         self.email_address = data.get("email", "").strip()
         self.email_href = (f"mailto:{self.email_address}"
                            if self.email_address != "" else "")
+
+    async def check_booking(self):
+        if self.minutes <= 0:
+            self.book_open = False
+            return
+        cal = await workpeg.get_tables(CALENDAR)
+        book = await workpeg.get_tables(BOOKINGS)
+        self.book_open = len(cal) > 0 and len(book) > 0
+
+    def open_booking(self):
+        navigate(biz_url(f"/view/{self.itinerary_id}/book"))
 
     async def retry(self):
         self.loading = True
@@ -663,7 +684,25 @@ class ViewPage(App):
             return Text("", visible=False)
 
     def contact_card(self):
-        if self.phone_href == "" and self.email_href == "":
+        if self.book_open:
+            # Booking is the page's main action; contacting stays beside it.
+            return Container(
+                Column(
+                    Text("Ready to go?", variant="heading"),
+                    Text("Pick a day and a time that suit you. The guide "
+                         "confirms your booking.", variant="muted"),
+                    Button("Book this tour", size="lg", icon="calendar-check",
+                           full_width=True, on_click=self.open_booking),
+                    Button("Contact the guide", variant="outline-gray",
+                           icon="message", full_width=True,
+                           on_click=self.open_contact,
+                           visible=self.phone_href != ""
+                           or self.email_href != ""),
+                    gap=16,
+                ),
+                variant="card", padding=24,
+            )
+        elif self.phone_href == "" and self.email_href == "":
             return EmptyState(
                 "address-book", "No contact details yet",
                 "Add a phone number or an email in My profile, and a "
