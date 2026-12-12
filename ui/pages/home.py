@@ -286,91 +286,90 @@ class HomePage(App):
         )
 
     def photo_card(self, c):
-        # The cover fills the top of the card edge to edge. Over its lower
-        # part: a blurred band, then a darkening gradient, then the words.
-        # Hovering lifts the card, zooms the cover and deepens the glow.
+        # The cover fills the whole card, edge to edge and top to bottom;
+        # everything else sits over it. Layers, bottom up: the cover, a
+        # blurred band over its lower part, a darkening gradient over the
+        # whole card (deepest at the bottom), then the words and buttons.
+        # The card clips its layers, so the cover zoomed on hover never
+        # shows past the glow. Hovering lifts the card, zooms the cover and
+        # deepens the blur and the darkness.
         return Container(
-            Column(
-                Stack(
-                    self.cover(c),
-                    Positioned(
-                        Container(
-                            height=170,
-                            style={
-                                "maskImage": "linear-gradient(to top, "
-                                             "var(--color-black) 45%, "
-                                             "transparent)",
-                                "transition": "backdrop-filter 0.3s ease",
-                                ":rest": {"backdropFilter": "blur(6px)"},
-                                ":group-hover": {
-                                    "backdropFilter": "blur(14px)"},
-                            },
-                        ),
-                        left=0, right=0, bottom=0,
+            Stack(
+                self.cover(c),
+                Positioned(
+                    Container(
+                        height=300,
+                        style={
+                            "maskImage": "linear-gradient(to top, "
+                                         "var(--color-black) 55%, "
+                                         "transparent)",
+                            "transition": "backdrop-filter 0.3s ease",
+                            ":rest": {"backdropFilter": "blur(6px)"},
+                            ":group-hover": {"backdropFilter": "blur(14px)"},
+                        },
                     ),
-                    Positioned(
-                        Container(
-                            height=210,
-                            style={
-                                "background": "linear-gradient(to top, "
-                                              "color-mix(in srgb, "
-                                              "var(--color-black) 92%, "
-                                              "transparent) 0%, "
-                                              "color-mix(in srgb, "
-                                              "var(--color-black) 60%, "
-                                              "transparent) 50%, "
-                                              "transparent 100%)",
-                                "transition": "opacity 0.3s ease",
-                                ":rest": {"opacity": "0.75"},
-                                ":group-hover": {"opacity": "1"},
-                            },
-                        ),
-                        left=0, right=0, bottom=0,
+                    left=0, right=0, bottom=0,
+                ),
+                Positioned(
+                    Container(
+                        style={
+                            "height": "100%",
+                            "background": "linear-gradient(to top, "
+                                          "color-mix(in srgb, "
+                                          "var(--color-black) 92%, "
+                                          "transparent) 0%, "
+                                          "color-mix(in srgb, "
+                                          "var(--color-black) 75%, "
+                                          "transparent) 40%, "
+                                          "color-mix(in srgb, "
+                                          "var(--color-black) 20%, "
+                                          "transparent) 75%, "
+                                          "transparent 100%)",
+                            "transition": "opacity 0.3s ease",
+                            ":rest": {"opacity": "0.8"},
+                            ":group-hover": {"opacity": "1"},
+                        },
                     ),
-                    Positioned(
-                        Container(
-                            Column(
-                                Text(c["title"], variant="heading",
-                                     style={"color": "var(--color-white)"}),
-                                Text(c["description"], variant="caption",
+                    top=0, left=0, right=0, bottom=0,
+                ),
+                Positioned(
+                    Container(
+                        Column(
+                            Text(c["title"], variant="heading",
+                                 style={"color": "var(--color-white)"}),
+                            Text(c["description"], variant="caption",
+                                 style={"color": "color-mix(in srgb, "
+                                                 "var(--color-white) 80%, "
+                                                 "transparent)"},
+                                 visible=c["description"] != ""),
+                            Wrap(
+                                Tag(c["stops"], tone="neutral",
+                                    icon="map-pin"),
+                                Tag(c["duration"], tone="neutral",
+                                    icon="clock",
+                                    visible=c["duration"] != ""),
+                                Tag(c["price"], tone="success", icon="cash",
+                                    visible=c["price"] != ""),
+                                Text(f"Added {c['added']}", variant="caption",
                                      style={"color": "color-mix(in srgb, "
                                                      "var(--color-white) "
-                                                     "80%, transparent)"},
-                                     visible=c["description"] != ""),
-                                Wrap(
-                                    Tag(c["stops"], tone="neutral",
-                                        icon="map-pin"),
-                                    Tag(c["duration"], tone="neutral",
-                                        icon="clock",
-                                        visible=c["duration"] != ""),
-                                    Tag(c["price"], tone="success",
-                                        icon="cash",
-                                        visible=c["price"] != ""),
-                                    spacing=8, run_spacing=8,
-                                ),
-                                gap=8, align="start",
+                                                     "70%, transparent)"}),
+                                spacing=8, run_spacing=8,
+                                cross_alignment="center",
                             ),
-                            padding=16,
+                            self.actions(c),
+                            gap=8, align="start",
                         ),
-                        left=0, right=0, bottom=0,
+                        padding=16,
                     ),
+                    left=0, right=0, bottom=0,
                 ),
-                Container(
-                    Column(
-                        Text(f"Added {c['added']}", variant="caption"),
-                        self.actions(c),
-                        gap=8,
-                    ),
-                    padding=16,
-                ),
-                gap=0,
             ),
             group=True, key=f"itinerary-{c['id']}",
             style={
-                "overflow": "hidden",
+                "overflow": "hidden", "position": "relative",
                 "borderRadius": "var(--radius-lg)",
-                "background": "var(--color-surface-raised)",
-                "border": "1px solid var(--color-border-subtle)",
+                "background": "var(--color-surface-sunken)",
                 "transition": "transform 0.3s ease, box-shadow 0.3s ease",
                 ":rest": {"transform": "none",
                           "boxShadow": "var(--shadow-sm)"},
@@ -380,9 +379,11 @@ class HomePage(App):
         )
 
     def cover(self, c):
+        # 400 px tall: room for the cover to show above the words, and for
+        # the buttons to wrap onto two rows on a phone.
         if c["cover"] != "":
             return Image(c["cover"], alt=f"Cover of {c['title']}",
-                         width="100%", height=280, fit="cover",
+                         width="100%", height=400, fit="cover",
                          style={"display": "block",
                                 "transition": "transform 0.5s ease",
                                 ":rest": {"transform": "scale(1)"},
@@ -391,11 +392,11 @@ class HomePage(App):
             # No cover: a quiet surface with an icon above the words.
             return Container(
                 Center(Icon("route", size=40)),
-                height=280,
+                height=400,
                 style={"background": "linear-gradient(to bottom, "
                                      "var(--color-brand-primary-subtle), "
                                      "var(--color-surface-sunken))",
-                       "paddingBottom": "120px"},
+                       "width": "100%", "paddingBottom": "200px"},
             )
 
     def actions(self, c):

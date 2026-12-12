@@ -513,7 +513,7 @@ class ViewPage(App):
                 style={"background": "linear-gradient(to bottom, "
                                      "var(--color-brand-primary-subtle), "
                                      "var(--color-surface-sunken))",
-                       "paddingBottom": "120px"},
+                       "width": "100%", "paddingBottom": "120px"},
             )
 
     def timeline_link(self, s):
