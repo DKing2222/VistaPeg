@@ -4,9 +4,10 @@ It reads the itinerary row and the guide's profile, then draws the cover,
 the stops in order (photo, video file or outside video link) and a large
 "Contact the guide" button that offers a call (tel:) or an email (mailto:).
 The stops can be read as a list or as a gallery, and a stylised route map
-links them in order. When the guide turns on "Timeline view" in their
+links them in order. When the guide turns on "Steps view" in their
 profile, a third layout shows the stops as full-bleed photo cards on a
-horizontal, scrollable timeline, and the page opens on it.
+horizontal, scrollable rail, and the page opens on it. (In code and in the
+profile column it is still called "timeline", so no data has to move.)
 
 Workpeg only lets signed-in members of the business read its tables, so for
 now this page shows data to them, not to anonymous visitors.
@@ -64,7 +65,7 @@ class ViewPage(App):
     # Whether this visitor ever picked a layout. Until they do, a guide's
     # timeline setting decides which layout the page opens on.
     layout_chosen = State(False, persist="vistapeg-stops-layout-chosen")
-    timeline_on = State(False)  # the guide's "Timeline view" setting
+    timeline_on = State(False)  # the guide's "Steps view" setting
     # The route map, worked out once in show(): the trail's points and one
     # marker per stop, {"number", "x", "y", "label", "lx", "align"}.
     map_points = State([])
@@ -340,7 +341,7 @@ class ViewPage(App):
     def layout_picker(self):
         if self.timeline_on:
             return ToggleGroup(
-                ToggleButton(Icon("timeline"), Text("Timeline"),
+                ToggleButton(Icon("photo"), Text("Steps"),
                              value="timeline"),
                 ToggleButton(Icon("list"), Text("List"), value="list"),
                 ToggleButton(Icon("layout-grid"), Text("Gallery"),
@@ -366,7 +367,7 @@ class ViewPage(App):
         else:
             return Column(*[self.stop_card(s) for s in self.stops], gap=24)
 
-    # --- Timeline ---------------------------------------------------------
+    # --- Steps view (named "timeline" in code) ---------------------------
 
     def timeline(self):
         # A strip wider than the page that scrolls sideways and snaps to
@@ -379,7 +380,7 @@ class ViewPage(App):
                 style={"overflowX": "auto", "overscrollBehaviorX": "contain",
                        "scrollSnapType": "x mandatory",
                        "paddingBottom": "var(--space-md)"},
-                role="region", aria_label="Stops timeline",
+                role="region", aria_label="Steps",
             ),
             Text("Scroll sideways to follow the tour.", variant="caption",
                  visible=len(self.stops) > 1),

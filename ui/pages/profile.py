@@ -33,9 +33,11 @@ class ProfilePage(App):
     phone = State("")
     email_address = State("")
     photo = State("")
-    # Display settings for the shared page. "timeline" lives in its own
-    # column; profiles made before it existed get it from one button.
+    # Display settings, each in its own column; profiles made before they
+    # existed get them from one button. "timeline" is shown to people as
+    # "Steps view" (the column keeps its first name, so no data moves).
     timeline = State(False)
+    photo_cards = State(False)  # photo cards on My itineraries
     has_settings = State(True)
     upgrading = State(False)
     switching = State(False)
@@ -61,7 +63,7 @@ class ProfilePage(App):
     async def check_settings(self):
         table = await workpeg.get_table(self.table)
         ids = [c["id"] for c in table.get("columns", [])]
-        self.has_settings = "timeline" in ids
+        self.has_settings = "timeline" in ids and "photo_cards" in ids
 
     async def load(self):
         try:
@@ -95,6 +97,7 @@ class ProfilePage(App):
             self.photo = row["data"].get("photo_url", "")
         # Saved the moment it is switched, so it never waits on "dirty".
         self.timeline = row["data"].get("timeline", False) == True
+        self.photo_cards = row["data"].get("photo_cards", False) == True
 
     async def retry(self):
         self.loading = True
@@ -118,8 +121,10 @@ class ProfilePage(App):
                      "position": 3000},
                     {"id": "photo_url", "name": "Profile photo (URL)",
                      "type": "text", "position": 4000},
-                    {"id": "timeline", "name": "Timeline view",
+                    {"id": "timeline", "name": "Steps view",
                      "type": "boolean", "position": 5000},
+                    {"id": "photo_cards", "name": "Photo cards",
+                     "type": "boolean", "position": 6000},
                 ],
             })
             self.table = made["uuid"]
@@ -134,7 +139,7 @@ class ProfilePage(App):
         self.setting_up = False
 
     async def upgrade(self):
-        """Add the "timeline" column to a profile made before it existed.
+        """Add the display setting columns to a profile made before them.
 
         Every column the table already has is sent back unchanged, then the
         table is read again to confirm the server kept the new one.
@@ -145,8 +150,13 @@ class ProfilePage(App):
         try:
             table = await workpeg.get_table(self.table)
             columns = [c for c in table.get("columns", [])]
-            columns.append({"id": "timeline", "name": "Timeline view",
-                            "type": "boolean", "position": 5000})
+            ids = [c["id"] for c in columns]
+            if "timeline" not in ids:
+                columns.append({"id": "timeline", "name": "Steps view",
+                                "type": "boolean", "position": 5000})
+            if "photo_cards" not in ids:
+                columns.append({"id": "photo_cards", "name": "Photo cards",
+                                "type": "boolean", "position": 6000})
             await workpeg.update_table(self.table, {"columns": columns})
             await self.check_settings()
             if self.has_settings:
@@ -158,24 +168,44 @@ class ProfilePage(App):
             toast(e.message, kind="danger")
         self.upgrading = False
 
+    async def write_setting(self, column, value):
+        """Save one display setting at once; True when the server took it."""
+        data = {}
+        for key in self.row["data"]:
+            data[key] = self.row["data"][key]
+        data[column] = value
+        try:
+            self.row = await workpeg.update_row(self.table, self.row_id,
+                                                {"data": data})
+            return True
+        except Exception as e:
+            toast(e.message, kind="danger")
+            return False
+
     async def set_timeline(self, value):
         if self.switching or self.row_id == 0 or not self.has_settings:
             return
         self.switching = True
         before = self.timeline
         self.timeline = value
-        data = {}
-        for key in self.row["data"]:
-            data[key] = self.row["data"][key]
-        data["timeline"] = value
-        try:
-            self.row = await workpeg.update_row(self.table, self.row_id,
-                                                {"data": data})
-            toast("Timeline view on" if value else "Timeline view off",
+        if await self.write_setting("timeline", value):
+            toast("Steps view on" if value else "Steps view off",
                   kind="success")
-        except Exception as e:
+        else:
             self.timeline = before     # a failed write restores server state
-            toast(e.message, kind="danger")
+        self.switching = False
+
+    async def set_photo_cards(self, value):
+        if self.switching or self.row_id == 0 or not self.has_settings:
+            return
+        self.switching = True
+        before = self.photo_cards
+        self.photo_cards = value
+        if await self.write_setting("photo_cards", value):
+            toast("Photo cards on" if value else "Photo cards off",
+                  kind="success")
+        else:
+            self.photo_cards = before
         self.switching = False
 
     def set_name(self, value):
@@ -215,6 +245,7 @@ class ProfilePage(App):
         data["photo_url"] = self.photo
         if self.has_settings:
             data["timeline"] = self.timeline
+            data["photo_cards"] = self.photo_cards
         try:
             if self.row_id != 0:
                 saved = await workpeg.update_row(self.table, self.row_id,
@@ -356,10 +387,11 @@ class ProfilePage(App):
 
     def settings(self):
         return Column(
-            Text("Shared page", variant="heading"),
-            Text("How travellers see your itineraries.", variant="muted"),
+            Text("Display", variant="heading"),
+            Text("How your itineraries look, to travellers and to you.",
+                 variant="muted"),
             self.timeline_control(),
-            gap=8,
+            gap=16,
         )
 
     def timeline_control(self):
@@ -375,13 +407,24 @@ class ProfilePage(App):
             return Text("Save your profile first, then choose how your "
                         "itineraries are shown.", variant="muted")
         else:
-            return Switch(
-                checked=self.timeline, on_change=self.set_timeline,
-                label="Timeline view",
-                description="Show the stops as a horizontal timeline of "
-                            "photo cards. The shared page opens on it, and "
-                            "travellers can still switch to the list or "
-                            "the gallery.",
+            return Column(
+                Switch(
+                    checked=self.timeline, on_change=self.set_timeline,
+                    label="Steps view on the shared page",
+                    description="The stops as a row of large photo cards "
+                                "that travellers scroll sideways. The "
+                                "shared page opens on it; the list and "
+                                "the gallery stay one tap away.",
+                ),
+                Switch(
+                    checked=self.photo_cards,
+                    on_change=self.set_photo_cards,
+                    label="Photo cards on My itineraries",
+                    description="Each itinerary's cover fills its card, "
+                                "with the title and details over a dark, "
+                                "soft glow.",
+                ),
+                gap=16,
             )
 
     def upgrade_button(self):

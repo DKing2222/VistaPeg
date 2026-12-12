@@ -4,10 +4,14 @@ One card per itinerary, newest first, with its actions: copy the share link,
 edit, clone and delete (after asking). The list reads a window of rows and
 offers "Show more" when the window comes back full. Every state is drawn:
 loading, error, not set up, empty and the cards themselves.
+
+When the guide turns on "Photo cards" in their profile, each cover fills its
+card edge to edge, with the title and details over a dark, blurred glow.
 """
 from workpeg.ui import (
     App, State, Padding, Column, Row, Wrap, Container, ConstrainedBox,
-    Expanded, Spacer, Text, Button, Image, Tag, Modal, biz_url, copy, dates,
+    Expanded, Spacer, Stack, Positioned, Center, Text, Icon, Button, Image,
+    Tag, Modal, biz_url, copy, dates,
     json, location, navigate, on_table_change, set_title, store, toast,
     workpeg,
 )
@@ -16,6 +20,7 @@ from components import EmptyState, ErrorState, LoadingState, PageHeader
 
 # The same table label the editor uses (pages/editor.py).
 TABLE_NAMESPACE = "vistapeg_itineraries"
+PROFILE = "vistapeg_profile"
 PAGE = 50
 
 
@@ -34,6 +39,7 @@ class HomePage(App):
     confirming = State(False)
     confirm_id = State(0)
     confirm_title = State("")
+    photo_cards = State(False)  # the guide's "Photo cards" setting
 
     async def on_mount(self):
         store.page_title = "My itineraries"
@@ -56,6 +62,7 @@ class HomePage(App):
         try:
             if self.table == "":
                 await self.find_table()
+                await self.load_settings()
             if self.table != "":
                 rows = await workpeg.get_rows(self.table, limit=self.limit)
                 self.rows = rows
@@ -65,6 +72,19 @@ class HomePage(App):
         except Exception as e:
             self.error = e.message
         self.loading = False
+
+    async def load_settings(self):
+        # A display choice only: when the profile cannot be read, the page
+        # keeps the standard cards rather than showing an error.
+        try:
+            tables = await workpeg.get_tables(PROFILE)
+            if len(tables) > 0:
+                rows = await workpeg.get_rows(tables[0]["uuid"], limit=1)
+                if len(rows) > 0:
+                    self.photo_cards = (
+                        rows[0]["data"].get("photo_cards", False) == True)
+        except Exception as e:
+            self.photo_cards = False
 
     def describe(self, rows):
         cards = []
@@ -233,6 +253,12 @@ class HomePage(App):
             )
 
     def card(self, c):
+        if self.photo_cards:
+            return self.photo_card(c)
+        else:
+            return self.standard_card(c)
+
+    def standard_card(self, c):
         return Container(
             Column(
                 Image(c["cover"], alt=f"Cover of {c['title']}", height=160,
@@ -253,25 +279,141 @@ class HomePage(App):
                     Text(f"Added {c['added']}", variant="caption"),
                     spacing=8, run_spacing=8, cross_alignment="center",
                 ),
-                Wrap(
-                    Button("Copy link", variant="secondary-color",
-                           icon="copy",
-                           on_click=lambda: self.copy_link(c["id"])),
-                    Button("Preview", variant="outline-gray", icon="eye",
-                           on_click=lambda: self.open_view(c["id"])),
-                    Button("Edit", variant="outline-gray", icon="pencil",
-                           on_click=lambda: self.open_edit(c["id"])),
-                    Button("Clone", variant="ghost-gray", icon="files",
-                           on_click=lambda: self.clone(c["id"])),
-                    Button("", variant="ghost-gray", icon="trash",
-                           error=True, aria_label="Delete itinerary",
-                           on_click=lambda: self.ask_delete(c["id"],
-                                                            c["title"])),
-                    spacing=8, run_spacing=8,
-                ),
+                self.actions(c),
                 gap=16,
             ),
             variant="card", padding=24, key=f"itinerary-{c['id']}",
+        )
+
+    def photo_card(self, c):
+        # The cover fills the top of the card edge to edge. Over its lower
+        # part: a blurred band, then a darkening gradient, then the words.
+        # Hovering lifts the card, zooms the cover and deepens the glow.
+        return Container(
+            Column(
+                Stack(
+                    self.cover(c),
+                    Positioned(
+                        Container(
+                            height=170,
+                            style={
+                                "maskImage": "linear-gradient(to top, "
+                                             "var(--color-black) 45%, "
+                                             "transparent)",
+                                "transition": "backdrop-filter 0.3s ease",
+                                ":rest": {"backdropFilter": "blur(6px)"},
+                                ":group-hover": {
+                                    "backdropFilter": "blur(14px)"},
+                            },
+                        ),
+                        left=0, right=0, bottom=0,
+                    ),
+                    Positioned(
+                        Container(
+                            height=210,
+                            style={
+                                "background": "linear-gradient(to top, "
+                                              "color-mix(in srgb, "
+                                              "var(--color-black) 92%, "
+                                              "transparent) 0%, "
+                                              "color-mix(in srgb, "
+                                              "var(--color-black) 60%, "
+                                              "transparent) 50%, "
+                                              "transparent 100%)",
+                                "transition": "opacity 0.3s ease",
+                                ":rest": {"opacity": "0.75"},
+                                ":group-hover": {"opacity": "1"},
+                            },
+                        ),
+                        left=0, right=0, bottom=0,
+                    ),
+                    Positioned(
+                        Container(
+                            Column(
+                                Text(c["title"], variant="heading",
+                                     style={"color": "var(--color-white)"}),
+                                Text(c["description"], variant="caption",
+                                     style={"color": "color-mix(in srgb, "
+                                                     "var(--color-white) "
+                                                     "80%, transparent)"},
+                                     visible=c["description"] != ""),
+                                Wrap(
+                                    Tag(c["stops"], tone="neutral",
+                                        icon="map-pin"),
+                                    Tag(c["duration"], tone="neutral",
+                                        icon="clock",
+                                        visible=c["duration"] != ""),
+                                    Tag(c["price"], tone="success",
+                                        icon="cash",
+                                        visible=c["price"] != ""),
+                                    spacing=8, run_spacing=8,
+                                ),
+                                gap=8, align="start",
+                            ),
+                            padding=16,
+                        ),
+                        left=0, right=0, bottom=0,
+                    ),
+                ),
+                Container(
+                    Column(
+                        Text(f"Added {c['added']}", variant="caption"),
+                        self.actions(c),
+                        gap=8,
+                    ),
+                    padding=16,
+                ),
+                gap=0,
+            ),
+            group=True, key=f"itinerary-{c['id']}",
+            style={
+                "overflow": "hidden",
+                "borderRadius": "var(--radius-lg)",
+                "background": "var(--color-surface-raised)",
+                "border": "1px solid var(--color-border-subtle)",
+                "transition": "transform 0.3s ease, box-shadow 0.3s ease",
+                ":rest": {"transform": "none",
+                          "boxShadow": "var(--shadow-sm)"},
+                ":hover": {"transform": "translateY(-3px)",
+                           "boxShadow": "var(--shadow-lg)"},
+            },
+        )
+
+    def cover(self, c):
+        if c["cover"] != "":
+            return Image(c["cover"], alt=f"Cover of {c['title']}",
+                         width="100%", height=280, fit="cover",
+                         style={"display": "block",
+                                "transition": "transform 0.5s ease",
+                                ":rest": {"transform": "scale(1)"},
+                                ":group-hover": {"transform": "scale(1.05)"}})
+        else:
+            # No cover: a quiet surface with an icon above the words.
+            return Container(
+                Center(Icon("route", size=40)),
+                height=280,
+                style={"background": "linear-gradient(to bottom, "
+                                     "var(--color-brand-primary-subtle), "
+                                     "var(--color-surface-sunken))",
+                       "paddingBottom": "120px"},
+            )
+
+    def actions(self, c):
+        return Wrap(
+            Button("Copy link", variant="secondary-color",
+                   icon="copy",
+                   on_click=lambda: self.copy_link(c["id"])),
+            Button("Preview", variant="outline-gray", icon="eye",
+                   on_click=lambda: self.open_view(c["id"])),
+            Button("Edit", variant="outline-gray", icon="pencil",
+                   on_click=lambda: self.open_edit(c["id"])),
+            Button("Clone", variant="ghost-gray", icon="files",
+                   on_click=lambda: self.clone(c["id"])),
+            Button("", variant="ghost-gray", icon="trash",
+                   error=True, aria_label="Delete itinerary",
+                   on_click=lambda: self.ask_delete(c["id"],
+                                                    c["title"])),
+            spacing=8, run_spacing=8,
         )
 
     def footer(self):
