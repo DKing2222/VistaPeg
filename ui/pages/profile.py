@@ -6,7 +6,8 @@ Every state is drawn: loading, error, not set up, and the form itself.
 """
 from workpeg.ui import (
     App, State, Padding, Column, Row, Container, ConstrainedBox, Expanded,
-    Spacer, Text, Button, Image, Avatar, Form, Field, TextInput, biz_url,
+    Spacer, Text, Button, Image, Avatar, Form, Field, TextInput, Switch,
+    biz_url,
     navigate, on_table_change, set_title, store, toast, user, workpeg,
     required, email, pattern,
 )
@@ -32,6 +33,14 @@ class ProfilePage(App):
     phone = State("")
     email_address = State("")
     photo = State("")
+    # Display settings, each in its own column; profiles made before they
+    # existed get them from one button. "timeline" is shown to people as
+    # "Steps view" (the column keeps its first name, so no data moves).
+    timeline = State(False)
+    photo_cards = State(False)  # photo cards on My itineraries
+    has_settings = State(True)
+    upgrading = State(False)
+    switching = State(False)
 
     async def on_mount(self):
         store.page_title = "My profile"
@@ -46,9 +55,15 @@ class ProfilePage(App):
         tables = await workpeg.get_tables(TABLE_NAMESPACE)
         if len(tables) > 0:
             self.table = tables[0]["uuid"]
+            await self.check_settings()
         else:
             self.table = ""
         self.needs_setup = self.table == ""
+
+    async def check_settings(self):
+        table = await workpeg.get_table(self.table)
+        ids = [c["id"] for c in table.get("columns", [])]
+        self.has_settings = "timeline" in ids and "photo_cards" in ids
 
     async def load(self):
         try:
@@ -80,6 +95,9 @@ class ProfilePage(App):
             self.phone = row["data"].get("phone", "")
             self.email_address = row["data"].get("email", "")
             self.photo = row["data"].get("photo_url", "")
+        # Saved the moment it is switched, so it never waits on "dirty".
+        self.timeline = row["data"].get("timeline", False) == True
+        self.photo_cards = row["data"].get("photo_cards", False) == True
 
     async def retry(self):
         self.loading = True
@@ -103,10 +121,15 @@ class ProfilePage(App):
                      "position": 3000},
                     {"id": "photo_url", "name": "Profile photo (URL)",
                      "type": "text", "position": 4000},
+                    {"id": "timeline", "name": "Steps view",
+                     "type": "boolean", "position": 5000},
+                    {"id": "photo_cards", "name": "Photo cards",
+                     "type": "boolean", "position": 6000},
                 ],
             })
             self.table = made["uuid"]
             self.needs_setup = False
+            self.has_settings = True
             if self.name == "":
                 await self.prefill()
         except Exception as e:
@@ -114,6 +137,76 @@ class ProfilePage(App):
             if self.table == "":
                 toast(e.message, kind="danger")
         self.setting_up = False
+
+    async def upgrade(self):
+        """Add the display setting columns to a profile made before them.
+
+        Every column the table already has is sent back unchanged, then the
+        table is read again to confirm the server kept the new one.
+        """
+        if self.upgrading or self.table == "" or self.has_settings:
+            return
+        self.upgrading = True
+        try:
+            table = await workpeg.get_table(self.table)
+            columns = [c for c in table.get("columns", [])]
+            ids = [c["id"] for c in columns]
+            if "timeline" not in ids:
+                columns.append({"id": "timeline", "name": "Steps view",
+                                "type": "boolean", "position": 5000})
+            if "photo_cards" not in ids:
+                columns.append({"id": "photo_cards", "name": "Photo cards",
+                                "type": "boolean", "position": 6000})
+            await workpeg.update_table(self.table, {"columns": columns})
+            await self.check_settings()
+            if self.has_settings:
+                toast("Display settings are ready", kind="success")
+            else:
+                toast("Workpeg did not add the setting. Nothing else "
+                      "changed.", kind="warning")
+        except Exception as e:
+            toast(e.message, kind="danger")
+        self.upgrading = False
+
+    async def write_setting(self, column, value):
+        """Save one display setting at once; True when the server took it."""
+        data = {}
+        for key in self.row["data"]:
+            data[key] = self.row["data"][key]
+        data[column] = value
+        try:
+            self.row = await workpeg.update_row(self.table, self.row_id,
+                                                {"data": data})
+            return True
+        except Exception as e:
+            toast(e.message, kind="danger")
+            return False
+
+    async def set_timeline(self, value):
+        if self.switching or self.row_id == 0 or not self.has_settings:
+            return
+        self.switching = True
+        before = self.timeline
+        self.timeline = value
+        if await self.write_setting("timeline", value):
+            toast("Steps view on" if value else "Steps view off",
+                  kind="success")
+        else:
+            self.timeline = before     # a failed write restores server state
+        self.switching = False
+
+    async def set_photo_cards(self, value):
+        if self.switching or self.row_id == 0 or not self.has_settings:
+            return
+        self.switching = True
+        before = self.photo_cards
+        self.photo_cards = value
+        if await self.write_setting("photo_cards", value):
+            toast("Photo cards on" if value else "Photo cards off",
+                  kind="success")
+        else:
+            self.photo_cards = before
+        self.switching = False
 
     def set_name(self, value):
         self.name = value
@@ -150,6 +243,9 @@ class ProfilePage(App):
         data["phone"] = self.phone.strip()
         data["email"] = self.email_address.strip()
         data["photo_url"] = self.photo
+        if self.has_settings:
+            data["timeline"] = self.timeline
+            data["photo_cards"] = self.photo_cards
         try:
             if self.row_id != 0:
                 saved = await workpeg.update_row(self.table, self.row_id,
@@ -217,6 +313,7 @@ class ProfilePage(App):
             return Column(
                 self.preview(),
                 Container(self.form(), variant="card", padding=24),
+                Container(self.settings(), variant="card", padding=24),
                 gap=24,
             )
 
@@ -287,6 +384,55 @@ class ProfilePage(App):
             Row(Spacer(), self.save_button()),
             on_submit=self.save,
         )
+
+    def settings(self):
+        return Column(
+            Text("Display", variant="heading"),
+            Text("How your itineraries look, to travellers and to you.",
+                 variant="muted"),
+            self.timeline_control(),
+            gap=16,
+        )
+
+    def timeline_control(self):
+        if not self.has_settings:
+            return Column(
+                Text("Your profile was made before display settings "
+                     "existed. Add them once; your details stay as they "
+                     "are.", variant="muted"),
+                self.upgrade_button(),
+                gap=8, align="start",
+            )
+        elif self.row_id == 0:
+            return Text("Save your profile first, then choose how your "
+                        "itineraries are shown.", variant="muted")
+        else:
+            return Column(
+                Switch(
+                    checked=self.timeline, on_change=self.set_timeline,
+                    label="Steps view on the shared page",
+                    description="The stops as a row of large photo cards "
+                                "that travellers scroll sideways. The "
+                                "shared page opens on it; the list and "
+                                "the gallery stay one tap away.",
+                ),
+                Switch(
+                    checked=self.photo_cards,
+                    on_change=self.set_photo_cards,
+                    label="Photo cards on My itineraries",
+                    description="Each itinerary's cover fills its card, "
+                                "with the title and details over a dark, "
+                                "soft glow.",
+                ),
+                gap=16,
+            )
+
+    def upgrade_button(self):
+        if self.upgrading:
+            return Button("Adding...", variant="outline-gray", disabled=True)
+        else:
+            return Button("Add display settings", variant="outline-gray",
+                          icon="adjustments", on_click=self.upgrade)
 
     def save_button(self):
         if self.saving:

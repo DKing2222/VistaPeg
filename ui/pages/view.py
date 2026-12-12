@@ -4,14 +4,18 @@ It reads the itinerary row and the guide's profile, then draws the cover,
 the stops in order (photo, video file or outside video link) and a large
 "Contact the guide" button that offers a call (tel:) or an email (mailto:).
 The stops can be read as a list or as a gallery, and a stylised route map
-links them in order.
+links them in order. When the guide turns on "Steps view" in their
+profile, a third layout shows the stops as full-bleed photo cards on a
+horizontal, scrollable rail, and the page opens on it. (In code and in the
+profile column it is still called "timeline", so no data has to move.)
 
 Workpeg only lets signed-in members of the business read its tables, so for
 now this page shows data to them, not to anonymous visitors.
 """
 from workpeg.ui import (
     App, State, Padding, Column, Row, Wrap, Container, ConstrainedBox,
-    Expanded, Spacer, Text, Icon, Button, Image, Video, Link, Avatar, Tag,
+    Expanded, Spacer, Stack, Positioned, Center, Text, Icon, Button, Image,
+    Video, Link, Avatar, Tag,
     Modal, ToggleGroup, ToggleButton, Canvas, Circle, Path, CanvasText,
     biz_url, json, navigate, route, set_title, store, workpeg,
 )
@@ -58,6 +62,10 @@ class ViewPage(App):
     # "list" or "gallery". A display preference, so it may follow the person
     # from one visit to the next; it holds no business data.
     layout = State("list", persist="vistapeg-stops-layout")
+    # Whether this visitor ever picked a layout. Until they do, a guide's
+    # timeline setting decides which layout the page opens on.
+    layout_chosen = State(False, persist="vistapeg-stops-layout-chosen")
+    timeline_on = State(False)  # the guide's "Steps view" setting
     # The route map, worked out once in show(): the trail's points and one
     # marker per stop, {"number", "x", "y", "label", "lx", "align"}.
     map_points = State([])
@@ -82,6 +90,7 @@ class ViewPage(App):
                                             self.itinerary_id)
                 self.show(row)
                 await self.load_guide()
+                self.pick_layout()
             self.error = ""
         except Exception as e:
             self.error = e.message
@@ -110,7 +119,9 @@ class ViewPage(App):
                      else description)
             stops.append({"number": number, "title": title,
                           "description": description, "short": short,
-                          "media": media, "kind": self.kind_of(media)})
+                          "media": media, "kind": self.kind_of(media),
+                          "first": number == 1,
+                          "last": number == len(saved)})
             # The route zigzags down the card: odd stops on the left, even
             # stops on the right, each label on the inner side of its marker.
             left = number % 2 == 1
@@ -165,6 +176,7 @@ class ViewPage(App):
         data = rows[0]["data"]
         self.guide_name = data.get("name", "")
         self.guide_photo = data.get("photo_url", "")
+        self.timeline_on = data.get("timeline", False) == True
         self.phone = data.get("phone", "").strip()
         # The profile only accepts digits, spaces and a leading "+"; a
         # tel: link takes the number without its spaces.
@@ -191,9 +203,20 @@ class ViewPage(App):
     def open_profile(self):
         navigate(biz_url("/profile"))
 
+    def pick_layout(self):
+        if self.timeline_on and not self.layout_chosen:
+            self.layout = "timeline"
+        elif not self.timeline_on and self.layout == "timeline":
+            # Remembered from a guide who has since turned it off.
+            self.layout = "list"
+
     def set_layout(self, value):
         # The group may hand back None if pressed off; keep a valid layout.
-        self.layout = value if value == "gallery" else "list"
+        if value == "gallery" or (value == "timeline" and self.timeline_on):
+            self.layout = value
+        else:
+            self.layout = "list"
+        self.layout_chosen = True
 
     # --- Drawing --------------------------------------------------------
 
@@ -310,23 +333,196 @@ class ViewPage(App):
     def stops_header(self):
         return Row(
             Expanded(Text("Stops", variant="heading")),
-            ToggleGroup(
+            self.layout_picker(),
+            align="center", gap=16,
+            visible=len(self.stops) > 0,
+        )
+
+    def layout_picker(self):
+        if self.timeline_on:
+            return ToggleGroup(
+                ToggleButton(Icon("photo"), Text("Steps"),
+                             value="timeline"),
                 ToggleButton(Icon("list"), Text("List"), value="list"),
                 ToggleButton(Icon("layout-grid"), Text("Gallery"),
                              value="gallery"),
                 value=self.layout, on_change=self.set_layout,
                 label="Show the stops as", size="sm",
-            ),
-            align="center", gap=16,
-            visible=len(self.stops) > 0,
-        )
+            )
+        else:
+            return ToggleGroup(
+                ToggleButton(Icon("list"), Text("List"), value="list"),
+                ToggleButton(Icon("layout-grid"), Text("Gallery"),
+                             value="gallery"),
+                value=self.layout, on_change=self.set_layout,
+                label="Show the stops as", size="sm",
+            )
 
     def stops_body(self):
-        if self.layout == "gallery":
+        if self.layout == "timeline":
+            return self.timeline()
+        elif self.layout == "gallery":
             return Wrap(*[self.gallery_card(s) for s in self.stops],
                         spacing=16, run_spacing=16)
         else:
             return Column(*[self.stop_card(s) for s in self.stops], gap=24)
+
+    # --- Steps view (named "timeline" in code) ---------------------------
+
+    def timeline(self):
+        # A strip wider than the page that scrolls sideways and snaps to
+        # each card. Every item carries its own piece of the rail, so the
+        # pieces join into one line across the strip.
+        return Column(
+            Container(
+                Row(*[self.timeline_item(s) for s in self.stops],
+                    gap=0, align="start"),
+                style={"overflowX": "auto", "overscrollBehaviorX": "contain",
+                       "scrollSnapType": "x mandatory",
+                       "paddingBottom": "var(--space-md)"},
+                role="region", aria_label="Steps",
+            ),
+            Text("Scroll sideways to follow the tour.", variant="caption",
+                 visible=len(self.stops) > 1),
+            gap=8,
+        )
+
+    def timeline_item(self, s):
+        return Container(
+            Column(
+                Row(
+                    self.rail_before(s),
+                    Tag(f"{s['number']}", tone="accent", fill="filled"),
+                    self.rail_after(s),
+                    align="center", gap=8,
+                ),
+                self.timeline_card(s),
+                gap=16,
+            ),
+            width=296,
+            style={"flexShrink": "0", "scrollSnapAlign": "start",
+                   "paddingInline": "var(--space-sm)"},
+            key=f"step-{s['number']}",
+        )
+
+    def rail_before(self, s):
+        if s["first"]:
+            return Expanded(Container(height=2))
+        else:
+            return Expanded(Container(
+                height=2,
+                style={"background": "var(--color-brand-primary)"}))
+
+    def rail_after(self, s):
+        if s["last"]:
+            return Expanded(Container(height=2))
+        else:
+            return Expanded(Container(
+                height=2,
+                style={"background": "var(--color-brand-primary)"}))
+
+    def timeline_card(self, s):
+        # Four layers: the media fills the card edge to edge; over its lower
+        # part a blurred band fades in, then a darkening gradient; the
+        # words sit on top. Hovering the card lifts it, zooms the photo a
+        # little and makes the blur and the dark band stronger.
+        return Container(
+            Stack(
+                self.timeline_media(s),
+                Positioned(
+                    Container(
+                        height=220,
+                        style={
+                            "maskImage": "linear-gradient(to top, "
+                                         "var(--color-black) 45%, "
+                                         "transparent)",
+                            "transition": "backdrop-filter 0.3s ease",
+                            ":rest": {"backdropFilter": "blur(6px)"},
+                            ":group-hover": {"backdropFilter": "blur(14px)"},
+                        },
+                    ),
+                    left=0, right=0, bottom=0,
+                ),
+                Positioned(
+                    Container(
+                        height=260,
+                        style={
+                            "background": "linear-gradient(to top, "
+                                          "color-mix(in srgb, "
+                                          "var(--color-black) 92%, "
+                                          "transparent) 0%, "
+                                          "color-mix(in srgb, "
+                                          "var(--color-black) 60%, "
+                                          "transparent) 45%, "
+                                          "transparent 100%)",
+                            "transition": "opacity 0.3s ease",
+                            ":rest": {"opacity": "0.75"},
+                            ":group-hover": {"opacity": "1"},
+                        },
+                    ),
+                    left=0, right=0, bottom=0,
+                ),
+                Positioned(
+                    Container(
+                        Column(
+                            Text(s["title"], variant="heading",
+                                 style={"color": "var(--color-white)"}),
+                            Text(s["short"], variant="caption",
+                                 style={"color": "color-mix(in srgb, "
+                                                 "var(--color-white) 80%, "
+                                                 "transparent)"},
+                                 visible=s["short"] != ""),
+                            self.timeline_link(s),
+                            gap=4, align="start",
+                        ),
+                        padding=16,
+                    ),
+                    left=0, right=0, bottom=0,
+                ),
+            ),
+            width=280, height=380, group=True,
+            style={
+                "overflow": "hidden", "position": "relative",
+                "borderRadius": "var(--radius-lg)",
+                "background": "var(--color-surface-sunken)",
+                "transition": "transform 0.3s ease, box-shadow 0.3s ease",
+                ":rest": {"transform": "none", "boxShadow": "var(--shadow-sm)"},
+                ":hover": {"transform": "translateY(-4px)",
+                           "boxShadow": "var(--shadow-lg)"},
+            },
+        )
+
+    def timeline_media(self, s):
+        if s["kind"] == "image":
+            return Image(s["media"], alt=s["title"], width="100%", height=380,
+                         fit="cover",
+                         style={"display": "block",
+                                "transition": "transform 0.5s ease",
+                                ":rest": {"transform": "scale(1)"},
+                                ":group-hover": {"transform": "scale(1.06)"}})
+        elif s["kind"] == "video":
+            return Video(s["media"], width="100%", height=380, autoplay=True,
+                         muted=True, loop=True, controls=False)
+        else:
+            # No photo: a quiet surface with an icon in the upper part,
+            # clear of the words at the bottom.
+            return Container(
+                Center(Icon("player-play" if s["kind"] == "link"
+                            else "map-pin", size=40)),
+                height=380,
+                style={"background": "linear-gradient(to bottom, "
+                                     "var(--color-brand-primary-subtle), "
+                                     "var(--color-surface-sunken))",
+                       "width": "100%", "paddingBottom": "120px"},
+            )
+
+    def timeline_link(self, s):
+        if s["kind"] == "link":
+            return Link("Watch the video", href=s["media"], target="_blank",
+                        icon="player-play",
+                        style={"color": "var(--color-white)"})
+        else:
+            return Text("", visible=False)
 
     def gallery_card(self, s):
         # Two tiles side by side on a wide page, one per row on a phone.
