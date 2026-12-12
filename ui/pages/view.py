@@ -3,20 +3,37 @@
 It reads the itinerary row and the guide's profile, then draws the cover,
 the stops in order (photo, video file or outside video link) and a large
 "Contact the guide" button that offers a call (tel:) or an email (mailto:).
+The stops can be read as a list or as a gallery, and a stylised route map
+links them in order.
 
 Workpeg only lets signed-in members of the business read its tables, so for
 now this page shows data to them, not to anonymous visitors.
 """
 from workpeg.ui import (
-    App, State, Padding, Column, Row, Container, ConstrainedBox, Expanded,
-    Text, Button, Image, Video, Link, Avatar, Tag, Modal, biz_url, json,
-    navigate, route, set_title, store, workpeg,
+    App, State, Padding, Column, Row, Wrap, Container, ConstrainedBox,
+    Expanded, Spacer, Text, Icon, Button, Image, Video, Link, Avatar, Tag,
+    Modal, ToggleGroup, ToggleButton, Canvas, Circle, Path, CanvasText,
+    biz_url, json, navigate, route, set_title, store, workpeg,
 )
 
 from components import EmptyState, ErrorState, LoadingState
 
 ITINERARIES = "vistapeg_itineraries"
 PROFILE = "vistapeg_profile"
+
+# The route map is drawn on a Canvas, the one place where raw colours are
+# expected: a canvas cannot read the theme's CSS tokens. The app is always
+# dark, so these are picked for a dark card. ROUTE_COLOUR is the theme's
+# primary amber.
+MAP_WIDTH = 320            # fits a 375 px phone inside the page's padding
+MAP_LEFT = 44
+MAP_RIGHT = 276
+MAP_TOP = 36
+MAP_STEP = 76              # vertical distance between two stops
+ROUTE_COLOUR = "#f5a524"
+ROUTE_TRAIL = "rgba(245, 165, 36, 0.45)"
+MARKER_TEXT = "#1a1205"
+LABEL_COLOUR = "#e4e4e7"
 
 
 class ViewPage(App):
@@ -38,6 +55,14 @@ class ViewPage(App):
     email_address = State("")
     email_href = State("")
     contacting = State(False)
+    # "list" or "gallery". A display preference, so it may follow the person
+    # from one visit to the next; it holds no business data.
+    layout = State("list", persist="vistapeg-stops-layout")
+    # The route map, worked out once in show(): the trail's points and one
+    # marker per stop, {"number", "x", "y", "label", "lx", "align"}.
+    map_points = State([])
+    map_markers = State([])
+    map_height = State(0)
 
     async def on_mount(self):
         store.page_title = "Itinerary"
@@ -69,14 +94,35 @@ class ViewPage(App):
         raw = row["data"].get("stops", "")
         saved = json.loads(raw) if raw else []
         stops = []
+        points = []
+        markers = []
         number = 1
         for s in saved:
             media = s.get("media", "")
-            stops.append({"number": number, "title": s.get("title", ""),
-                          "description": s.get("description", ""),
+            title = s.get("title", "")
+            description = s.get("description", "")
+            short = (description[:110] + "..." if len(description) > 110
+                     else description)
+            stops.append({"number": number, "title": title,
+                          "description": description, "short": short,
                           "media": media, "kind": self.kind_of(media)})
+            # The route zigzags down the card: odd stops on the left, even
+            # stops on the right, each label on the inner side of its marker.
+            left = number % 2 == 1
+            x = MAP_LEFT if left else MAP_RIGHT
+            y = MAP_TOP + (number - 1) * MAP_STEP
+            label = title[:18] + "..." if len(title) > 18 else title
+            points.append([x, y])
+            markers.append({"number": number, "x": x, "y": y,
+                            "label": label,
+                            "lx": x + 26 if left else x - 26,
+                            "align": "left" if left else "right"})
             number += 1
         self.stops = stops
+        self.map_points = points
+        self.map_markers = markers
+        self.map_height = (MAP_TOP * 2 + (len(points) - 1) * MAP_STEP
+                           if len(points) > 0 else 0)
 
     def kind_of(self, media):
         low = media.lower()
@@ -127,6 +173,10 @@ class ViewPage(App):
     def open_profile(self):
         navigate(biz_url("/profile"))
 
+    def set_layout(self, value):
+        # The group may hand back None if pressed off; keep a valid layout.
+        self.layout = value if value == "gallery" else "list"
+
     # --- Drawing --------------------------------------------------------
 
     def build(self):
@@ -162,7 +212,9 @@ class ViewPage(App):
                     gap=8,
                 ),
                 self.guide_row(),
-                Column(*[self.stop_card(s) for s in self.stops], gap=24),
+                self.route_map(),
+                self.stops_header(),
+                self.stops_body(),
                 self.contact_card(),
                 Modal(
                     self.contact_options(),
@@ -197,6 +249,86 @@ class ViewPage(App):
                           name=self.guide_name, size="lg")
         else:
             return Avatar(name=self.guide_name, size="lg")
+
+    def route_map(self):
+        return Container(
+            Column(
+                Row(
+                    Icon("route", size=20),
+                    Text("Route", variant="heading"),
+                    Spacer(),
+                    Text(f"{len(self.stops)} stops", variant="muted"),
+                    align="center", gap=8,
+                ),
+                Canvas(
+                    Path(points=self.map_points, stroke=ROUTE_TRAIL, width=4,
+                         smooth=True),
+                    *[Circle(x=m["x"], y=m["y"], r=15, fill=ROUTE_COLOUR)
+                      for m in self.map_markers],
+                    *[CanvasText(f"{m['number']}", x=m["x"], y=m["y"] + 5,
+                                 fill=MARKER_TEXT,
+                                 font="600 14px sans-serif", align="center")
+                      for m in self.map_markers],
+                    *[CanvasText(m["label"], x=m["lx"], y=m["y"] + 5,
+                                 fill=LABEL_COLOUR, font="14px sans-serif",
+                                 align=m["align"])
+                      for m in self.map_markers],
+                    width=MAP_WIDTH, height=self.map_height,
+                ),
+                gap=16, align="center",
+            ),
+            variant="card", padding=24,
+            # A map of one stop says nothing: draw it from two stops on.
+            visible=len(self.stops) > 1,
+        )
+
+    def stops_header(self):
+        return Row(
+            Expanded(Text("Stops", variant="heading")),
+            ToggleGroup(
+                ToggleButton(Icon("list"), Text("List"), value="list"),
+                ToggleButton(Icon("layout-grid"), Text("Gallery"),
+                             value="gallery"),
+                value=self.layout, on_change=self.set_layout,
+                label="Show the stops as", size="sm",
+            ),
+            align="center", gap=16,
+            visible=len(self.stops) > 0,
+        )
+
+    def stops_body(self):
+        if self.layout == "gallery":
+            return Wrap(*[self.gallery_card(s) for s in self.stops],
+                        spacing=16, run_spacing=16)
+        else:
+            return Column(*[self.stop_card(s) for s in self.stops], gap=24)
+
+    def gallery_card(self, s):
+        # Two tiles side by side on a wide page, one per row on a phone.
+        return Container(
+            Column(
+                self.thumbnail(s),
+                Tag(f"Stop {s['number']}", tone="accent", icon="map-pin"),
+                Text(s["title"], weight="semibold"),
+                Text(s["short"], variant="muted",
+                     visible=s["short"] != ""),
+                gap=8, align="start",
+            ),
+            variant="card", padding=16, width=332,
+            style={"@compact": {"width": "100%"}},
+            key=f"tile-{s['number']}",
+        )
+
+    def thumbnail(self, s):
+        if s["kind"] == "image":
+            return Image(s["media"], alt=s["title"], height=180, radius=8)
+        elif s["kind"] == "video":
+            return Video(s["media"], controls=True)
+        elif s["kind"] == "link":
+            return Link("Watch the video", href=s["media"], target="_blank",
+                        icon="player-play")
+        else:
+            return Text("", visible=False)
 
     def stop_card(self, s):
         return Container(
